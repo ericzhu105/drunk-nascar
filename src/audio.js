@@ -92,22 +92,48 @@ export class Audio {
     if (!this.ctx || this.muted) return;
     this.master.gain.setTargetAtTime(on ? 0.14 : 0.55, this.ctx.currentTime, on ? 0.12 : 0.3);
   }
-  // Swallows from a bottle: a falling throat thump with a wet gulp of filtered noise.
-  // `at` is seconds from now. Goes straight out, past the drunk muffle.
+  // One gulp from a bottle: air bubbling back in as the vodka pours (two or three
+  // rising "glug" chirps), then the swallow: a click, a falling throat thump and a
+  // wet gulp of filtered noise. `at` is seconds from now. Goes straight out, past the
+  // drunk muffle.
   glug(at = 0, size = 1) {
     if (!this.ctx || this.muted) return;
-    const ctx = this.ctx, t = ctx.currentTime + at;
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(170 * size, t);
-    o.frequency.exponentialRampToValueAtTime(70, t + 0.16);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.42, t + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.2);
-    o.connect(g).connect(ctx.destination);
-    o.start(t);
-    o.stop(t + 0.22);
+    const ctx = this.ctx, t0 = ctx.currentTime + at, out = ctx.destination;
+    const blip = (t, f0, f1, v, len) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + len * 0.6);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(v, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + len);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + len + 0.02);
+    };
+    // Bubbles: each one's pitch rises as it lets go, like a real glug.
+    for (let i = 0, n = Math.random() < 0.5 ? 2 : 3, tb = t0; i < n; i++, tb += 0.055 + Math.random() * 0.035) {
+      const f = (230 + Math.random() * 170) / size;
+      blip(tb, f, f * (1.6 + Math.random() * 0.4), 0.2 + Math.random() * 0.08, 0.075);
+    }
+    const t = t0 + 0.17; // the swallow
+    // Click of the throat closing.
+    const ck = ctx.createBufferSource();
+    ck.buffer = this.noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2200;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t - 0.02);
+    cg.gain.exponentialRampToValueAtTime(0.12, t - 0.015);
+    cg.gain.exponentialRampToValueAtTime(0.0005, t);
+    ck.connect(hp).connect(cg).connect(out);
+    ck.start(t - 0.02, Math.random() * 1.5);
+    ck.stop(t + 0.01);
+    // Throat thump.
+    blip(t, 170 * size, 70, 0.42, 0.2);
+    // Wet gulp.
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const f = ctx.createBiquadFilter();
@@ -119,7 +145,7 @@ export class Audio {
     n.gain.setValueAtTime(0.0001, t);
     n.gain.exponentialRampToValueAtTime(0.5, t + 0.03);
     n.gain.exponentialRampToValueAtTime(0.0005, t + 0.17);
-    src.connect(f).connect(n).connect(ctx.destination);
+    src.connect(f).connect(n).connect(out);
     src.start(t, Math.random() * 1.5);
     src.stop(t + 0.2);
   }
