@@ -15,17 +15,20 @@ const LINES = {
   near: [['Mia', "There's my school!"], ['Leo', 'I can see the bus!']],
   out: [['Mia', 'Where are you going?'], ['Leo', "Don't leave us in here!"], ['Mia', 'Please just stay in the car!']],
   shots: [['Mia', 'Get back in the car!'], ['Leo', 'Make it stop!'], ['Mia', 'Leo, get down!'], ['Leo', "Please don't!"]],
+  // A question and its answer (pair): the cop parked across from the house.
+  dumb: [['Leo', 'Is that policeman asleep?'], ['Mia', "I think he's eating a donut."]],
   idle: [['Leo', 'Are we late?'], ['Mia', 'Today is show-and-tell.'], ['Leo', 'I forgot my lunch.'], ['Mia', 'Can you sign my permission slip?'], ['Leo', 'Mia keeps touching me.'], ['Mia', 'Are you okay?'], ['Leo', 'Who is picking us up later?']],
 };
-const MOOD = { start: 0, idle: 0, near: 0, swig: 1, drunk: 1, fast: 1, hit: 2, tree: 2, police: 2, out: 2, shots: 2 };
+const MOOD = { start: 0, idle: 0, near: 0, swig: 1, drunk: 1, fast: 1, hit: 2, tree: 2, police: 2, out: 2, shots: 2, dumb: 0 };
 const COLOR = Object.fromEntries(KIDS.map((k) => [k.name, k.tie || '#7fe0a0']));
 
-// "Dad, stop!": every so often one of them begs him to stop, and a moment later the
-// other says something true about drunk driving, which shows on screen with its
-// source (Hud.fact). LEVELS come as the BAC meter passes that level; the rest go in
-// order, carrying on from one run to the next. Figures are from NHTSA's drunk-driving
-// page (2024 data), its 2023 crash summary (DOT HS 813 762) and CDC's child
-// passenger page, checked December 2026. {other} is the kid who just begged.
+// "Dad, stop!": now and then (a minute apart, three times a run at most, so it doesn't
+// nag) one of them begs him to stop, and a moment later the other says something true
+// about drunk driving, which shows on screen with its source (Hud.fact). LEVELS come
+// as the BAC meter passes that level; the rest go in order, carrying on from one run
+// to the next. Figures are from NHTSA's drunk-driving page (2024 data), its 2023 crash
+// summary (DOT HS 813 762) and CDC's child passenger page, checked December 2026.
+// {other} is the kid who just begged.
 const PLEAS = [
   "Dad, stop! Drunk driving isn't safe!",
   'Daddy, please stop drinking! You could crash!',
@@ -50,8 +53,8 @@ const FACTS = [
   { say: "Coffee won't fix it, Dad. Only time does.", fact: "Only time sobers you up. Coffee, food and cold showers don't lower your BAC.", src: '' },
 ];
 // Seconds between one "Dad, stop" and the next (a new BAC level can come sooner),
-// and from the plea to the fact.
-const FACT_GAP = 22, LEVEL_GAP = 12, FACT_DELAY = 2.6;
+// from the plea to the fact, and how many a run.
+const FACT_GAP = 60, LEVEL_GAP = 40, FACT_DELAY = 2.6, MAX_FACTS = 3;
 
 export class KidTalk {
   constructor(hud) {
@@ -67,7 +70,8 @@ export class KidTalk {
     this.mood = 0;
     this.moodT = 0;
     this.once = new Set();
-    this.factT = FACT_GAP - 9; // so the first "Dad, stop" comes with the second shot (10 s in)
+    this.factT = FACT_GAP - 30; // the first "Dad, stop" about half a minute in
+    this.facts = 0; // said this run
     this.levels = new Set(); // BAC levels they've told him about this run
     this.then = null; // the fact half of a "Dad, stop", waiting to be said
     this.hud.fact('');
@@ -96,7 +100,7 @@ export class KidTalk {
   // follows with a fact; returns whether they did.
   fact(bac) {
     const crossed = LEVELS.filter((l) => bac >= l.at && !this.levels.has(l.at));
-    if (this.then || this.cool > 0 || this.factT < (crossed.length ? LEVEL_GAP : FACT_GAP)) return false;
+    if (this.facts >= MAX_FACTS || this.then || this.cool > 0 || this.factT < (crossed.length ? LEVEL_GAP : FACT_GAP)) return false;
     let f;
     if (crossed.length) {
       for (const l of crossed) this.levels.add(l.at);
@@ -104,8 +108,18 @@ export class KidTalk {
     } else f = FACTS[this.factI++ % FACTS.length];
     const a = Math.random() < 0.5 ? 'Mia' : 'Leo', b = a === 'Mia' ? 'Leo' : 'Mia';
     this.line(a, PLEAS[this.pleaI++ % PLEAS.length], 1);
-    this.then = { t: FACT_DELAY, who: b, text: f.say.replace('{other}', a), f };
+    this.then = { t: FACT_DELAY, who: b, text: f.say.replace('{other}', a), f, mood: 1 };
     this.factT = 0;
+    this.facts++;
+    return true;
+  }
+  // A question and the other one's answer, once a run.
+  pair(ev) {
+    if (this.once.has(ev) || this.cool > 0 || this.then) return false;
+    const [[a, q], [b, r]] = LINES[ev];
+    this.line(a, q, MOOD[ev]);
+    this.then = { t: 2.4, who: b, text: r, f: null, mood: MOOD[ev] };
+    this.once.add(ev);
     return true;
   }
   // base: how scared they are anyway (from BAC). Returns the mood to show.
@@ -114,10 +128,10 @@ export class KidTalk {
     this.idle -= dt;
     this.factT += dt;
     if (this.then && (this.then.t -= dt) <= 0) {
-      const { who, text, f } = this.then;
+      const { who, text, f, mood } = this.then;
       this.then = null;
-      this.line(who, text, 1);
-      this.hud.fact(f.fact, f.src);
+      this.line(who, text, mood);
+      if (f) this.hud.fact(f.fact, f.src);
     }
     if ((this.moodT -= dt) <= 0 && this.mood > base) {
       this.mood--;

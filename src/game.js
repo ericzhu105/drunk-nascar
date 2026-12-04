@@ -3,7 +3,7 @@
 // leaderboard. Race night: laps on the oval, one shot per lap, then choose how to
 // get home: drive through the city, or crash, or call a ride.
 import * as THREE from 'three';
-import { OVAL, RACE, HOME, HOME_START, SCHOOL, MPH } from './config.js';
+import { OVAL, RACE, HOME, HOME_START, SCHOOL, MPH, DUMB_COP } from './config.js';
 import { RUN, bacAt, stepPoints, levelAt, inDropoff, toDm, stepMid, swigGap } from './rules.js';
 import { KidTalk } from './kidTalk.js';
 import { Board } from './board.js';
@@ -327,6 +327,7 @@ export class Game {
     this.drunk.shots = 2;
     this.impair.reset();
     this.city.start({ traffic: 24, cops: 2 });
+    this.dumbCop = this.city.spawnDumb(DUMB_COP.x, DUMB_COP.z, DUMB_COP.yaw);
     this.mode = 'intro';
     this.driveFrom = 'sim';
     this.simT = 0;
@@ -397,6 +398,9 @@ export class Game {
     this.hud.sim({ t: this.simT, bottle: this.bottle, next: this.nextDrink, score: this.score, level: this.level, prog: (this.score - lo) / (hi - lo), shots: this.swigs });
     const dist = this.pointGoal(p);
     this.updateKids(dt, dist);
+    // The cop parked across from the house, still half asleep.
+    const dc = this.dumbCop;
+    if (dc && dc.idle && dc.vis && dc.dist < 45) this.talk.pair('dumb');
     if (inDropoff(p.x, p.z) && p.speed < 3 && this.mode === 'sim') this.dropOff();
   }
 
@@ -511,8 +515,10 @@ export class Game {
   policeEvent(type, info) {
     const live = this.mode === 'sim' || this.mode === 'drive';
     if (type === 'pursuit') {
-      if (this.mode === 'sim') setTimeout(() => this.mode === 'sim' && this.talk.say('police', { force: true }), 1800);
-      this.hud.message('POLICE', `${info.why}. Pull over: stop the car.`, 3.4, 'police');
+      // Out of the car, units are coming for you rather than pulling you over.
+      const foot = this.shoot.active;
+      if (this.mode === 'sim' && !foot) setTimeout(() => this.mode === 'sim' && !this.shoot.active && this.talk.say('police', { force: true }), 1800);
+      this.hud.message('POLICE', foot ? `${info.why}. Units responding.` : `${info.why}. Pull over: stop the car.`, 3.4, 'police');
       this.audio.beep(980, 0.12);
     } else if (type === 'level') {
       const t = info.level === 2 ? ['BACKUP CALLED', 'A second unit joins the chase.'] : info.level === 3 ? ['MORE UNITS', "They're trying to box you in."] : ['EVERY UNIT', 'Half the city is after you now.'];
@@ -792,6 +798,11 @@ export class Game {
         pi.throttle = 0; pi.brake = 0; pi.steer = 0; pi.handbrake = 1;
       } else if (this.mode === 'race' || this.mode === 'drive' || this.mode === 'sim') {
         Object.assign(pi, proc);
+        // F to get out while moving: stand on the brake first (in reverse the gas pedal
+        // brakes), and shootout.js lets you out once it's slow.
+        if (this.shoot.bail) {
+          if (P.reverse) { pi.throttle = 1; pi.brake = 0; } else { pi.throttle = 0; pi.brake = 1; }
+        }
         // A badly damaged car limps: under half health it loses power and pulls to
         // one side, and under a fifth the engine misfires. Health creeps back while
         // you drive without hitting anything.
