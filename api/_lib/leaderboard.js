@@ -14,6 +14,11 @@
 // Storage: Upstash Redis over REST (KV_REST_API_URL / KV_REST_API_TOKEN, as Vercel's
 // marketplace sets them, or UPSTASH_REDIS_REST_URL / _TOKEN). With neither, on this
 // machine, an in-memory store stands in; deployed, the board answers 503 until set up.
+//
+// Under load: the top 10 (GET /api/scores) is cached on Vercel's CDN for a few
+// seconds, so a crowd reading it costs one function call and one store read per
+// window, not one per player. Every store call gives up after STORE_TIMEOUT, so a
+// slow store fails a request quickly instead of holding functions open.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { RUN, checkRun } from '../../src/rules.js';
 
@@ -22,13 +27,24 @@ const DEPLOYED = !!env.VERCEL;
 const KEY = `dn:${env.VERCEL_ENV || 'dev'}:`; // previews and production keep separate boards
 const KEEP = 100; // entries kept; RUN.BOARD shown
 const TOKEN_TTL = 45 * 60; // seconds a run token lasts
-const LIMITS = { run: [40, 600], score: [12, 600] }; // [requests, per seconds] per IP
+// [requests, per seconds] per IP. Generous, because a school, dorm or phone carrier
+// can put many players behind one address; scores are checked on the server anyway.
+const LIMITS = { run: [120, 600], score: [30, 600] };
+const STORE_TIMEOUT = 4000; // ms
+// Cache-Control for the top 10. s-maxage is for Vercel's CDN only; browsers revalidate.
+const CACHE_BOARD = 'public, max-age=0, s-maxage=10, stale-while-revalidate=50';
+const CACHE_OFF = 'public, max-age=60, s-maxage=300'; // "not set up" changes only with a deploy
 
 // ---------------------------------------------------------------- store
 
 function upstash(url, token) {
   const cmd = async (...args) => {
-    const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(STORE_TIMEOUT),
+    });
     const j = await r.json();
     if (j.error) throw new Error(j.error);
     return j.result;
@@ -133,7 +149,7 @@ export function checkName(raw) {
 
 // ---------------------------------------------------------------- handler
 
-const reply = (status, json) => ({ status, json });
+const reply = (status, json, cache = 'no-store') => ({ status, json, cache });
 
 async function board(S) {
   return (await S.top(RUN.BOARD)).map(([m, score]) => {
@@ -144,19 +160,24 @@ async function board(S) {
 }
 
 export async function handle({ method, path, body, ip }) {
+  const route = String(path || '').replace(/\?.*$/, '').replace(/\/$/, '');
   const S = getStore();
-  if (!S || !secret()) return reply(503, { error: 'The leaderboard is not set up yet.' });
+  if (!S || !secret()) return reply(503, { error: 'The leaderboard is not set up yet.' }, method === 'GET' ? CACHE_OFF : 'no-store');
   ip = String(ip || 'unknown').split(',')[0].trim();
-  const route = path.replace(/\?.*$/, '').replace(/\/$/, '');
   try {
     if (route === '/api/run' && method === 'POST') {
       if ((await S.count(`rl:run:${ip}`, LIMITS.run[1])) > LIMITS.run[0]) return reply(429, { error: 'Too many runs. Try again in a few minutes.' });
       return reply(200, { token: makeToken() });
     }
-    if (route === '/api/scores' && method === 'GET') return reply(200, { board: await board(S) });
+    if (route === '/api/scores' && method === 'GET') return reply(200, { board: await board(S) }, CACHE_BOARD);
     if (route === '/api/scores' && method === 'POST') {
       if ((await S.count(`rl:score:${ip}`, LIMITS.score[1])) > LIMITS.score[0]) return reply(429, { error: 'Too many scores sent. Try again in a few minutes.' });
-      const b = typeof body === 'string' ? JSON.parse(body || '{}') : body || {};
+      let b;
+      try {
+        b = typeof body === 'string' ? JSON.parse(body || '{}') : body || {};
+      } catch {
+        return reply(400, { error: 'Bad request.' });
+      }
       const tok = readToken(b.token);
       if (!tok) return reply(400, { error: 'This run has no valid token.' });
       const n = checkName(b.name);
@@ -179,12 +200,25 @@ export async function handle({ method, path, body, ip }) {
   }
 }
 
-// Vercel's Node functions: (req, res) with a parsed JSON body.
+// Vercel's Node functions: (req, res) with a parsed JSON body. Nothing a request
+// sends can throw out of here: Vercel parses the body when it's first read, and
+// throws on bad JSON.
 export function vercel(path) {
   return async (req, res) => {
-    const ip = req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket?.remoteAddress;
-    const out = await handle({ method: req.method, path, body: req.body, ip });
-    res.setHeader('cache-control', 'no-store');
+    let out;
+    try {
+      let body;
+      try {
+        body = req.body;
+      } catch {
+        body = undefined; // bad JSON: handled as an empty body, which fails the checks
+      }
+      const ip = req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket?.remoteAddress;
+      out = await handle({ method: req.method, path, body, ip });
+    } catch {
+      out = reply(500, { error: 'Leaderboard error.' });
+    }
+    res.setHeader('cache-control', out.cache);
     res.status(out.status).json(out.json);
   };
 }
