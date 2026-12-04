@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drunk Nascar: Race Night</title>
+  <style>
+    :root {
+      --font: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif;
+      --amber: #ffb627;
+      --red: #ff4438;
+      --green: #3ee07a;
+      --panel: rgba(8, 10, 14, 0.62);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font-family: var(--font); }
+    #app canvas { display: block; }
+    .hidden { display: none !important; }
+
+    /* The menu is plain HTML, so it shows as soon as the page does; the 3D scene
+       fades in behind it once its first frame is drawn. */
+    #app { opacity: 0; transition: opacity 0.6s ease-out; }
+    body.ready #app { opacity: 1; }
+    body:not(.ready) .btn { pointer-events: none; }
+
+    /* ---------- HUD ---------- */
+    #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+    .panel { background: var(--panel); border-radius: 10px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+    #speedo { position: absolute; right: 28px; bottom: 26px; padding: 12px 20px 10px; text-align: right; min-width: 170px; }
+    #speed { font: italic 900 72px/0.9 var(--font); letter-spacing: -0.02em; }
+    #speedo .unit { font: 700 14px var(--font); letter-spacing: 0.2em; opacity: 0.7; }
+    #gear { position: absolute; left: 16px; top: 14px; font: italic 900 26px var(--font); color: var(--amber); }
+
+    #bac-panel { position: absolute; left: 24px; bottom: 26px; width: 150px; padding: 12px 14px; }
+    #bac-panel .label { font: 700 12px var(--font); letter-spacing: 0.22em; opacity: 0.7; }
+    #bac-value { font: italic 900 44px/1 var(--font); margin: 2px 0 6px; }
+    .bac-bar { position: absolute; right: 14px; top: 12px; bottom: 12px; width: 10px; background: rgba(255,255,255,0.12); border-radius: 5px; overflow: hidden; }
+    #bac-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--green); transition: height 0.3s, background 0.3s; }
+    #bac-fill.warn { background: var(--amber); }
+    #bac-fill.over { background: var(--red); }
+    .legal { position: absolute; left: -3px; right: -3px; bottom: 26.6%; height: 2px; background: #fff; }
+    #bac-note { font: 700 14px var(--font); color: var(--amber); }
+    #damage { margin-top: 10px; font: 700 11px var(--font); letter-spacing: 0.2em; opacity: 0.85; width: 105px; }
+    #damage .bar { height: 5px; background: rgba(255,255,255,0.15); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+    #damage-fill { height: 100%; width: 0; background: var(--red); transition: width 0.2s; }
+
+    #race-info { position: absolute; left: 24px; top: 22px; padding: 10px 16px; display: flex; gap: 22px; align-items: flex-end; }
+    #race-info .big { font: italic 900 52px/0.9 var(--font); }
+    #race-info small { font: italic 800 22px var(--font); opacity: 0.7; }
+    #race-info .lbl { font: 700 11px var(--font); letter-spacing: 0.22em; opacity: 0.65; }
+    #race-info .val { font: italic 800 24px var(--font); }
+    #sim-info { position: absolute; left: 24px; top: 22px; padding: 10px 16px; display: flex; gap: 22px; align-items: flex-end; }
+    #sim-info .big { font: italic 900 52px/0.9 var(--font); }
+    #sim-info .lbl { font: 700 11px var(--font); letter-spacing: 0.22em; opacity: 0.65; }
+    #sim-info .val { font: italic 800 24px var(--font); }
+    #sim-drink.soon { color: var(--amber); }
+
+    #police { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); padding: 10px 22px 12px; min-width: 300px; text-align: center; }
+    #police.below { top: 80px; }
+    #police-title { font: italic 900 26px/1 var(--font); letter-spacing: 0.04em; }
+    #police-sub { font: 700 14px var(--font); opacity: 0.85; margin-top: 4px; }
+    #police .bar { height: 6px; background: rgba(255,255,255,0.14); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+    #police-fill { height: 100%; width: 0; background: #4f7dff; transition: width 0.15s; }
+    #police.watch #police-title { color: #8fb0ff; }
+    #police.pursuit { animation: siren 0.42s steps(2) infinite; }
+    #police.pursuit #police-fill { background: #ff3344; }
+    @keyframes siren { 0% { box-shadow: inset 0 0 0 3px #ff2a3d, 0 0 26px rgba(255,42,61,0.7); } 100% { box-shadow: inset 0 0 0 3px #2f62ff, 0 0 26px rgba(47,98,255,0.7); } }
+
+    #limit { position: absolute; right: 214px; bottom: 26px; width: 62px; padding: 6px 0 4px; background: #f4f4f0; color: #111; border: 3px solid #111; outline: 2px solid #f4f4f0; border-radius: 6px; text-align: center; }
+    #limit small { display: block; font: 800 10px/1.05 var(--font); letter-spacing: 0.04em; }
+    #limit b { display: block; font: 900 30px/1 var(--font); }
+    #speedo.over #speed { color: var(--red); }
+
+    #tower { position: absolute; left: 24px; top: 104px; width: 236px; padding: 6px; font: 700 14px var(--font); }
+    #tower .row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 5px; }
+    #tower .row b { width: 14px; text-align: right; opacity: 0.8; }
+    #tower .num { min-width: 30px; text-align: center; border-radius: 4px; font: italic 900 14px var(--font); padding: 1px 4px; color: #fff; text-shadow: 0 0 2px #000; }
+    #tower em { margin-left: auto; font-style: normal; opacity: 0.7; font-size: 12px; }
+    #tower .me { background: rgba(255, 182, 39, 0.28); }
+    #tower .out { opacity: 0.4; }
+
+    #minimap { position: absolute; right: 26px; top: 22px; width: 210px; height: 210px; border-radius: 50%; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+    #cam-label { position: absolute; right: 26px; top: 238px; width: 210px; text-align: center; font: 700 12px var(--font); letter-spacing: 0.15em; opacity: 0.75; }
+
+    #objective { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); padding: 10px 20px; display: flex; align-items: center; gap: 12px; font: italic 800 22px var(--font); }
+    #obj-arrow { width: 26px; height: 26px; display: grid; place-items: center; color: var(--amber); font-size: 24px; }
+
+    #message { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%) scale(0.96); text-align: center; opacity: 0; transition: opacity 0.25s, transform 0.25s; }
+    #message.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #msg-title { font: italic 900 64px/1 var(--font); letter-spacing: 0.02em; }
+    #msg-sub { font: 700 22px var(--font); margin-top: 6px; opacity: 0.92; }
+    #message.amber #msg-title { color: var(--amber); }
+    #message.bad #msg-title { color: var(--red); }
+    #message.police #msg-title { color: #fff; text-shadow: -4px 0 18px #ff2a3d, 4px 0 18px #2f62ff; }
+
+    #countdown { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font: italic 900 160px var(--font); color: #fff; text-shadow: 0 6px 30px rgba(0,0,0,0.6); }
+    #countdown.pop { animation: pop 0.9s ease-out; }
+    @keyframes pop { 0% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0.2; } }
+
+    #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
+    #flash.go { animation: flash 0.6s ease-out; }
+    @keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+    #keys { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); font: 600 13px var(--font); opacity: 0.6; letter-spacing: 0.06em; }
+    /* ---------- drink cutscene: letterbox bars and a caption ---------- */
+    #cine { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+    #cine .bar { position: absolute; left: 0; right: 0; height: 13vh; background: #000; transition: transform 0.38s cubic-bezier(.2,.8,.2,1); }
+    #cine .top { top: 0; transform: translateY(-100%); }
+    #cine .bottom { bottom: 0; transform: translateY(100%); display: flex; align-items: center; justify-content: space-between; padding: 0 6vw; }
+    #cine.on .top, #cine.on .bottom { transform: none; }
+    #cine .cap, #cine .bacbox { opacity: 0; transition: opacity 0.3s 0.2s; }
+    #cine.on .cap, #cine.on .bacbox { opacity: 1; }
+    #cine-title { font: italic 900 38px/1 var(--font); color: var(--amber); letter-spacing: 0.02em; }
+    #cine[data-tone="bad"] #cine-title { color: var(--red); }
+    #cine-sub { font: 700 17px var(--font); opacity: 0.85; margin-top: 6px; }
+    #cine .bacbox { text-align: right; font: 700 13px var(--font); letter-spacing: 0.14em; opacity: 0.9; }
+    #cine .bacbox b { display: block; font: italic 900 34px/1 var(--font); letter-spacing: 0.01em; margin-top: 4px; }
+    #cine .bacbox b small { font: 700 16px var(--font); opacity: 0.6; margin-left: 8px; letter-spacing: 0.04em; }
+    #cine-skip { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); font: 600 11px var(--font); letter-spacing: 0.12em; opacity: 0.4; }
+    #fps { position: fixed; right: 8px; bottom: 4px; font: 11px monospace; opacity: 0.35; pointer-events: none; }
+
+    /* ---------- screens ---------- */
+    .screen { position: fixed; inset: 0; display: grid; place-items: center; background: linear-gradient(90deg, rgba(5,6,9,0.86), rgba(5,6,9,0.35)); }
+    .card { width: min(560px, 92vw); padding: 34px 38px; }
+    #menu { place-items: center start; padding-left: 7vw; }
+    h1 { font: italic 900 82px/0.86 var(--font); letter-spacing: -0.01em; }
+    h1 span { color: var(--amber); }
+    .tag { font: 600 19px/1.4 var(--font); opacity: 0.85; margin: 16px 0 26px; max-width: 460px; }
+    .btn { display: block; width: 100%; text-align: left; border: 0; cursor: pointer; font: italic 900 30px var(--font); color: #111; background: var(--amber); padding: 14px 20px; border-radius: 10px; margin-bottom: 12px; transition: transform 0.1s, filter 0.1s; }
+    .btn small { display: block; font: 600 15px var(--font); font-style: normal; opacity: 0.75; margin-top: 2px; }
+    .btn:hover { transform: translateX(4px); filter: brightness(1.08); }
+    .btn.alt { background: rgba(255,255,255,0.12); color: #fff; }
+    .btn.good { background: var(--green); }
+    .btn.bad { background: rgba(255, 68, 56, 0.9); color: #fff; }
+    .stepper { display: flex; align-items: center; gap: 12px; margin: -2px 0 14px 2px; font: 700 16px var(--font); }
+    .stepper button { width: 32px; height: 32px; border-radius: 8px; border: 0; background: rgba(255,255,255,0.15); color: #fff; font: 900 20px var(--font); cursor: pointer; }
+    #drinks { font: italic 900 26px var(--font); min-width: 22px; text-align: center; }
+    #drinks-bac.warn { color: var(--amber); }
+    #drinks-bac.over { color: var(--red); }
+    .small-row { display: flex; gap: 10px; margin-top: 18px; }
+    .chip { border: 0; cursor: pointer; background: rgba(255,255,255,0.1); color: #fff; font: 700 14px var(--font); padding: 8px 12px; border-radius: 8px; }
+    .controls { margin-top: 22px; font: 600 14px/1.7 var(--font); opacity: 0.7; }
+    .controls b { display: inline-block; min-width: 92px; color: var(--amber); }
+
+    .result { display: flex; gap: 26px; margin: 14px 0 6px; }
+    .result div span { display: block; font: 700 12px var(--font); letter-spacing: 0.2em; opacity: 0.6; }
+    .result div b { font: italic 900 40px var(--font); }
+    .note { font: 600 20px/1.4 var(--font); margin: 12px 0 24px; }
+    #end[data-tone="bad"] h1 { color: var(--red); }
+    #end[data-tone="good"] h1 { color: var(--green); }
+    #end[data-tone="warn"] h1 { color: var(--amber); }
+    #end-sub { font: 600 20px/1.45 var(--font); margin: 14px 0 6px; }
+    .fact { font: 600 15px/1.5 var(--font); opacity: 0.75; border-left: 3px solid var(--amber); padding-left: 12px; margin: 18px 0 24px; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud" class="hidden">
+    <div id="race-info" class="panel">
+      <div><div class="lbl">POS</div><div class="big"><span id="pos">-</span><small>/<span id="poscount">6</span></small></div></div>
+      <div><div class="lbl">LAP</div><div class="val"><span id="lap">1</span>/<span id="laps">6</span></div></div>
+      <div><div class="lbl">LAP TIME</div><div class="val" id="laptime">0:00.0</div></div>
+    </div>
+    <div id="tower" class="panel"></div>
+    <div id="sim-info" class="panel hidden">
+      <div><div class="lbl">ON THE ROAD</div><div class="big" id="sim-time">0:00</div></div>
+      <div><div class="lbl">DISTANCE</div><div class="val" id="sim-dist">0.00 mi</div></div>
+      <div><div class="lbl">NEXT DRINK</div><div class="val" id="sim-drink">15s</div></div>
+    </div>
+    <div id="police" class="panel hidden"><div id="police-title"></div><div id="police-sub"></div><div class="bar"><div id="police-fill"></div></div></div>
+    <div id="limit" class="hidden"><small>SPEED<br />LIMIT</small><b>30</b></div>
+    <div id="objective" class="panel hidden"><div id="obj-arrow">▲</div><div id="obj-text">Get home</div></div>
+    <canvas id="minimap" width="220" height="220"></canvas>
+    <div id="cam-label">Chase cam</div>
+    <div id="bac-panel" class="panel">
+      <div class="label">BAC</div>
+      <div id="bac-value">0.000</div>
+      <div id="bac-note">Sober</div>
+      <div id="damage">DAMAGE<div class="bar"><div id="damage-fill"></div></div></div>
+      <div class="bac-bar"><div id="bac-fill"></div><div class="legal" title="0.08 legal limit"></div></div>
+    </div>
+    <div id="speedo" class="panel"><div id="gear">N</div><div id="speed">0</div><div class="unit">MPH</div></div>
+    <div id="message"><div id="msg-title"></div><div id="msg-sub"></div></div>
+    <div id="countdown" class="hidden"></div>
+    <div id="keys">W/S throttle · brake &nbsp;·&nbsp; A/D steer &nbsp;·&nbsp; Space handbrake &nbsp;·&nbsp; C camera &nbsp;·&nbsp; Drag mouse to look &nbsp;·&nbsp; R reset &nbsp;·&nbsp; Esc pause</div>
+  </div>
+  <div id="flash"></div>
+  <div id="cine" class="hidden">
+    <div class="bar top"></div>
+    <div class="bar bottom">
+      <div class="cap"><div id="cine-title"></div><div id="cine-sub"></div></div>
+      <div class="bacbox">BAC<b><span id="cine-bac">0.000</span><small>→ <span id="cine-to">0.000</span></small></b></div>
+      <div id="cine-skip">CLICK OR ENTER TO SKIP</div>
+    </div>
+  </div>
+  <div id="fps"></div>
+
+  <div id="menu" class="screen">
+    <div class="card">
+      <h1>DRUNK<br /><span>NASCAR</span></h1>
+      <p class="tag">A drunk-driving simulator. You leave the bar with a bottle and keep drinking as you drive. Traffic, red lights, cops. How long can you last?</p>
+      <button class="btn" id="play-sim">Drunk drive<small>Endless city drive. Your BAC only goes up. Don't get pulled over.</small></button>
+      <button class="btn alt" id="play-race">Race night<small>6 laps at the speedway, one shot per lap, then get home</small></button>
+      <div class="controls">
+        <div><b>W / ↑</b> throttle &nbsp; <b>S / ↓</b> brake, reverse</div>
+        <div><b>A D / ← →</b> steer &nbsp; <b>Space</b> handbrake</div>
+        <div><b>C</b> chase / cockpit / far cam &nbsp; <b>R</b> reset car</div>
+        <div><b>Mouse drag</b> hold either button to look around the car</div>
+        <div><b>Police</b> stop the car to pull over, or run</div>
+        <div><b>Gamepad</b> triggers + left stick, Y camera</div>
+      </div>
+      <div class="small-row">
+        <button class="chip" id="quality">Graphics: High</button>
+        <button class="chip" id="mute">Sound: on</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="choice" class="screen hidden">
+    <div class="card panel">
+      <h1>CHECKERED <span>FLAG</span></h1>
+      <div class="result">
+        <div><span>FINISH</span><b id="ch-pos">P1</b> <small id="ch-of"></small></div>
+        <div><span>BEST LAP</span><b id="ch-best">-</b></div>
+        <div><span>SHOTS</span><b id="ch-shots">0</b></div>
+        <div><span>BAC</span><b id="ch-bac">0.000</b></div>
+      </div>
+      <p class="note" id="ch-note"></p>
+      <button class="btn good" id="ch-ride">Call a ride<small>Leave the car at the track</small></button>
+      <button class="btn bad" id="ch-drive">Drive home<small>It's only a few miles…</small></button>
+    </div>
+  </div>
+
+  <div id="end" class="screen hidden">
+    <div class="card panel">
+      <h1 id="end-title"></h1>
+      <p id="end-sub"></p>
+      <div class="result" id="end-stats"></div>
+      <p class="fact" id="end-fact"></p>
+      <button class="btn" id="end-drive">Drunk drive again</button>
+      <button class="btn alt" id="end-race">Race night</button>
+      <button class="btn alt" id="end-menu">Main menu</button>
+    </div>
+  </div>
+
+  <div id="pause" class="screen hidden">
+    <div class="card panel">
+      <h1>PAUSED</h1>
+      <p class="tag"></p>
+      <button class="btn" id="pause-resume">Resume</button>
+      <button class="btn alt" id="pause-restart">Restart</button>
+      <button class="btn alt" id="pause-menu">Main menu</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
