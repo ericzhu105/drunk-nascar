@@ -8,8 +8,9 @@ import { HOME_START, DROPOFF } from './config.js';
 export const RUN = {
   SAMPLE: 0.5, // seconds of game time between trace points
   START_BAC: 0.04,
-  SWIG_GAP: 6, // the first shot of vodka 6 s in...
-  SWIG_STEP: 0.15, // ...each gap after that 0.15 s longer...
+  SWIG_GAP: 5, // a shot of vodka every 5 s...
+  SWIG_FLAT: 6, // ...for the first 6 shots; then...
+  SWIG_STEP: 0.15, // ...each gap 0.15 s longer than the last...
   SWIG_MAX: 9, // ...up to 9 s
   SWIG_BAC: 0.01, // each shot worth +0.010
   ABSORB: 5, // BAC closes on its target with this time constant (drunk.js)
@@ -27,7 +28,7 @@ export const RUN = {
 };
 
 // Seconds between shot k-1 and shot k (k from 1): 6, 6.15, 6.3 ... up to 9.
-export const swigGap = (k) => Math.min(RUN.SWIG_MAX, RUN.SWIG_GAP + RUN.SWIG_STEP * (k - 1));
+export const swigGap = (k) => Math.min(RUN.SWIG_MAX, RUN.SWIG_GAP + RUN.SWIG_STEP * Math.max(0, k - RUN.SWIG_FLAT));
 
 // BAC at t seconds into the run: starts at 0.040, a shot every swigGap(k) seconds, each
 // absorbed over about ten seconds. The game's BAC follows the same curve.
@@ -37,7 +38,7 @@ export function bacAt(t) {
   return b;
 }
 
-// First moment the curve reaches blackout (about 3:30).
+// First moment the curve reaches blackout (about 2:50).
 export const BLACKOUT_T = (() => {
   let t = 0;
   while (bacAt(t) < RUN.BLACKOUT) t += 0.05;

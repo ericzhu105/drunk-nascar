@@ -39,7 +39,7 @@ const LIVERIES = [
   { color: 0x23262b, accent: '#ff7a00', number: 86, sponsor: 'SHOTGUN SODA' },
 ];
 const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-// School run: a shot of vodka every swigGap(k) seconds (6 s, slowly longer), each worth
+// School run: a shot of vodka every swigGap(k) seconds (5 s for six, then slowly longer), each worth
 // SWIG_BAC (rules.js).
 // Every SIP_CINE-th one stops you for the full drinking cutscene (the opening scene
 // already has you take a swig); the rest you take while you drive. From 0.040 that blacks you out
@@ -369,7 +369,7 @@ export class Game {
     this.talk.moodT = 8;
     this.talk.cool = 3;
     this.hud.show(true);
-    this.hud.message('SCHOOL RUN', `Get Mia and Leo to Maple Street Preschool and stop in the yellow drop-off lane. A shot of vodka every ${SWIG_GAP} seconds, a little further apart as you go.`, 4.5, 'amber');
+    this.hud.message('SCHOOL RUN', `Get Mia and Leo to Maple Street Preschool and stop in the yellow drop-off lane. A shot of vodka every ${SWIG_GAP} seconds at first, then a little further apart.`, 4.5, 'amber');
     setTimeout(() => this.mode === 'sim' && this.talk.say('start'), 4800);
   }
 
@@ -432,7 +432,8 @@ export class Game {
   }
 
   // A shot of vodka. Every SIP_CINE-th one zooms in on the bottle and stops the clock
-  // for the full drink; the rest are a quick swig while you keep driving.
+  // for the full drink; the rest are a swig while you keep driving: your arm brings
+  // the bottle up, two gulps, a breath out (startSwig).
   sip() {
     const from = this.drunk.target;
     this.drunk.drink(SWIG_BAC);
@@ -448,8 +449,8 @@ export class Game {
     }
     if (this.mode === 'sim' && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
     this.hud.swigPop(`SHOT #${n} · VODKA`, `+${SWIG_BAC.toFixed(3)} BAC`, est >= 0.08);
+    if (this.startSwig()) return;
     this.audio.glug(0, 0.9 + Math.random() * 0.2);
-    this.audio.clink();
     this.hud.flash('rgba(255,170,40,0.45)');
     this.rig.kick(0.25);
   }

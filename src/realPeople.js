@@ -19,14 +19,15 @@ export const AVATARS = {
 const BASE = '/people/';
 
 // The FBX names its textures as .tga files somewhere on the artist's disk; point
-// each at our copy in the avatar's folder.
+// each at our copy in the avatar's folder. Our copies are WebP (quality 85, alpha
+// kept exact), about half the bytes of the JPG/PNG they came as.
 function manager(dir) {
   const m = new THREE.LoadingManager();
   m.setURLModifier((url) => {
     if (url.startsWith('blob:') || url.startsWith('data:') || /\.fbx$/i.test(url)) return url;
     const file = url.split(/[\\/]/).pop().replace(/\.(tga|png|jpg)$/i, '');
-    if (/opacity/i.test(file)) return `${BASE}${dir}/${file}.png`;
-    return `${BASE}${dir}/${file.replace(/specular/i, 'color')}.jpg`;
+    if (/opacity/i.test(file)) return `${BASE}${dir}/${file}.webp`;
+    return `${BASE}${dir}/${file.replace(/specular/i, 'color')}.webp`;
   });
   return m;
 }
