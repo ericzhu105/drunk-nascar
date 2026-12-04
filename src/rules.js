@@ -65,6 +65,7 @@ export const stepMid = (i, n, dur) => (i < n - 1 ? (i - 0.5) * RUN.SAMPLE : ((i 
 export function checkRun(trace, dur) {
   const no = (why) => ({ ok: false, score: 0, why });
   if (!Array.isArray(trace) || trace.length % 2 || trace.length < 6) return no('bad trace');
+  if (trace.length > 2 * (BLACKOUT_T / RUN.SAMPLE + 4)) return no('trace too long'); // before any per-point work
   if (!trace.every((v) => Number.isInteger(v) && Math.abs(v) < 20000)) return no('bad trace');
   if (!(typeof dur === 'number' && dur > 0 && isFinite(dur))) return no('bad duration');
   const n = trace.length / 2;
