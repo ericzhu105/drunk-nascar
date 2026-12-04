@@ -20,7 +20,7 @@ export function roadCenters() {
 // Blocks are indexed (bi, bj) from the north-west corner, 0..N-1.
 export const PARKS = new Set(['1,4', '4,1', '5,5']);
 export const HOME_BLOCK = '0,0';
-export const BAR_BLOCK = '5,4';
+export const SCHOOL_BLOCK = '5,4'; // Maple Street Preschool (was the bar)
 
 export const OVAL = {
   cx: 0,
@@ -44,7 +44,14 @@ export const PARKING = {
 };
 
 export const HOME = { x: -188.5, z: -230.5 }; // kerb in front of the house, on the north ring road
-export const BAR_START = { x: 161.5, z: 120, yaw: Math.PI }; // outside the bar, heading north
+// The school run starts at the house, pulling away east along the ring road.
+export const HOME_START = { x: -188.5, z: -230.5, yaw: Math.PI / 2 };
+// Maple Street Preschool faces west onto the x = 156 avenue. SCHOOL is the middle of
+// the yellow drop-off lane at its kerb; stopping anywhere in DROPOFF (the avenue in
+// front of the school, either side) counts as dropping the kids off.
+export const SCHOOL = { x: 161.2, z: 120, name: 'Maple Street Preschool' };
+export const DROPOFF = { x0: 149, x1: 166, z0: 104, z1: 136 };
+export const BAR_START = { x: 161.5, z: 120, yaw: Math.PI }; // the old bar kerb, now the school's
 
 export const RACE = { laps: 6, shot: 0.024 };
 export const MPH = 2.23694;

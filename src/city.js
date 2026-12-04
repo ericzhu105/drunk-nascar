@@ -15,6 +15,7 @@ const _l = {}, _c = {}, _p = {};
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const SPEED_LIMIT = 30;
+export const PULL_T = 3; // stopped this long with a unit close: pulled over (or arrested)
 
 export class City {
   // game: { cars, player, drunk, spawnCity(kind, color), removeCar(car), policeEvent(type, info) }
@@ -124,7 +125,8 @@ export class City {
     if (!this.active) return;
     const g = this.game, p = g.player, cars = g.cars;
     for (const d of this.civs) d.update(dt, t, cars);
-    for (const c of this.cops) c.drv.update(dt, t, cars);
+    // Units whose officers are out on foot (shootout.js) stay put.
+    for (const c of this.cops) c.parked ? c.drv.hold() : c.drv.update(dt, t, cars);
     if (!p) return;
 
     // Recycle traffic that's far behind, wrecked out of sight, or lost.
@@ -139,8 +141,8 @@ export class City {
     for (const c of this.cops.slice()) {
       const dd = dist(c.car, p);
       if (c.state === 'patrol' && dd > 250) this.remove(this.cops, c);
-      else if (c.state === 'leaving' && dd > 130) this.remove(this.cops, c);
-      else if (c.state === 'pursuit') {
+      else if ((c.state === 'leaving' && dd > 130) || (c.state === 'abandoned' && dd > 160)) this.remove(this.cops, c);
+      else if (c.state === 'pursuit' && !c.parked) {
         // Hopelessly far behind: re-dispatch from somewhere closer, heading your way.
         c.farT = dd > 200 ? (c.farT || 0) + dt : 0;
         if (c.farT > 8) {
@@ -369,7 +371,7 @@ export class City {
     if (near < 25 && p.reverse && p.input.brake > 0.05 && p.input.throttle < 0.05) p.reverse = false;
     if (p.speed < 1.3 && near < 20) {
       H.pullT += dt;
-      if (H.pullT > 2.2) return this.stopped();
+      if (H.pullT > PULL_T) return this.stopped();
     } else H.pullT = 0;
 
     if (H.seenOnce && H.lostT > 14 && near > 80) this.calmDown('escaped');

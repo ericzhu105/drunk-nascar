@@ -1,0 +1,1 @@
+service_pistol/: "Service Pistol" by Mateusz Sadek, from Poly Haven (polyhaven.com/a/service_pistol), CC0 (public domain). Trimmed to one pistol (frame, slide, hammer, trigger) and textures resized to 512 px for the game.

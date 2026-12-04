@@ -3,6 +3,10 @@
 import { CITY, OVAL, ACCESS, PARKING, PARKS } from './config.js';
 import * as T from './track.js';
 
+// Hitting a tree does this share of the damage of hitting a wall at the same speed,
+// and it takes a much faster hit to wreck the car outright.
+export const TREE_HIT = 0.35;
+
 export const SURF = { GRASS: 0, ROAD: 1, SIDEWALK: 2, TRACK: 3, APRON: 4, INFIELD: 5, LOT: 6 };
 
 const CELL = 24;
@@ -24,8 +28,9 @@ function insert(obj, minX, minZ, maxX, maxZ) {
 export function addBox(minX, minZ, maxX, maxZ) {
   insert({ t: 0, minX, minZ, maxX, maxZ, st: 0 }, minX, minZ, maxX, maxZ);
 }
-export function addPole(x, z, r) {
-  insert({ t: 1, x, z, r, st: 0 }, x - r, z - r, x + r, z + r);
+// k scales the damage a hit does: trees give a little (TREE_HIT), everything else is 1.
+export function addPole(x, z, r, k = 1) {
+  insert({ t: 1, x, z, r, k, st: 0 }, x - r, z - r, x + r, z + r);
 }
 
 const roadC = (v) => Math.max(-CITY.edge, Math.min(CITY.edge, Math.round(v / CITY.pitch) * CITY.pitch));
@@ -135,7 +140,7 @@ export function surfaceAt(x, z, out) {
 // Deepest contact between a circle and the static world. Writes normal (pointing
 // out of the obstacle) and depth into `out`; returns true on contact.
 export function collideCircle(x, z, r, out) {
-  let best = 0, bnx = 0, bnz = 0;
+  let best = 0, bnx = 0, bnz = 0, bk = 1;
   stamp++;
   const i0 = Math.floor((x - r) / CELL), i1 = Math.floor((x + r) / CELL);
   const j0 = Math.floor((z - r) / CELL), j1 = Math.floor((z + r) / CELL);
@@ -162,12 +167,12 @@ export function collideCircle(x, z, r, out) {
             if (m === l) { nx = -1; nz = 0; } else if (m === rr) { nx = 1; nz = 0; } else if (m === t) { nx = 0; nz = -1; } else { nx = 0; nz = 1; }
             depth = m + r;
           }
-          if (depth > best) { best = depth; bnx = nx; bnz = nz; }
+          if (depth > best) { best = depth; bnx = nx; bnz = nz; bk = 1; }
         } else {
           const dx = x - o.x, dz = z - o.z;
           const d = Math.hypot(dx, dz);
           const depth = r + o.r - d;
-          if (depth > 0 && depth > best && d > 1e-6) { best = depth; bnx = dx / d; bnz = dz / d; }
+          if (depth > 0 && depth > best && d > 1e-6) { best = depth; bnx = dx / d; bnz = dz / d; bk = o.k; }
         }
       }
     }
@@ -176,6 +181,7 @@ export function collideCircle(x, z, r, out) {
   const { R, W, L } = OVAL;
   const pr = T.project(x, z, _pc);
   const dWall = R + W;
+  const bk0 = best;
   if (pr.d < dWall + OVAL.standsGap + OVAL.standsDepth + r + 1) {
     const inGap = pr.pz < 0 && Math.abs(pr.px) < OVAL.gapHalf;
     if (!inGap) {
@@ -203,6 +209,7 @@ export function collideCircle(x, z, r, out) {
   if (z > B + 300 - r) { const d = z - (B + 300 - r); if (d > best) { best = d; bnx = 0; bnz = -1; } }
 
   out.depth = best; out.nx = bnx; out.nz = bnz;
+  out.k = best > bk0 ? 1 : bk; // something past the grid (walls, map edge) won the contact
   return best > 0;
 }
 

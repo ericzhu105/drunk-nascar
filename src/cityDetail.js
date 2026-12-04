@@ -4,8 +4,9 @@
 // Everything is merged or instanced and every texture is drawn in code, so the
 // whole layer is a couple of dozen draw calls and nothing to download.
 import * as THREE from 'three';
+import { tod } from './timeOfDay.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CITY, PARKING, PARKS, HOME_BLOCK, HOME, roadCenters } from './config.js';
+import { CITY, PARKING, PARKS, HOME_BLOCK, HOME, DROPOFF, roadCenters } from './config.js';
 import * as Q from './worldQuery.js';
 import * as TX from './textures.js';
 import { Geo } from './geo.js';
@@ -382,7 +383,8 @@ export function buildCityDetail(scene, { blds, lamps, trees, signs, signColors, 
     }
   }
 
-  scene.add(fixed(new THREE.Mesh(shopG.build(), std({ map: shops.map, emissiveMap: shops.emissive, emissive: 0xffffff, emissiveIntensity: 1.15, roughness: 0.35, metalness: 0.1 }))));
+  const shopMat = tod(std({ map: shops.map, emissiveMap: shops.emissive, emissive: 0xffffff, emissiveIntensity: 1.15, roughness: 0.35, metalness: 0.1 }), 'emissiveIntensity', 1.15, 0.5);
+  scene.add(fixed(new THREE.Mesh(shopG.build(), shopMat)));
   // Materials are chosen to share shader programs with the rest of the city
   // (textured standard, vertex-coloured instanced), so the first frame compiles
   // only a few new shaders.
@@ -405,7 +407,8 @@ export function buildCityDetail(scene, { blds, lamps, trees, signs, signColors, 
   const hydrants = [], cans = [], news = [], mail = [], benches = [], shelters = [];
   const lampPts = lamps.map(([x, z]) => [x, z]);
   const nearLamp = (x, z, d) => lampPts.some(([lx, lz]) => Math.abs(lx - x) < d && Math.abs(lz - z) < d && Math.hypot(lx - x, lz - z) < d);
-  const nearHome = (x, z) => Math.hypot(x - HOME.x, z - HOME.z) < 14;
+  // Keep the kerb clear in front of home and along the school's drop-off lane.
+  const nearHome = (x, z) => Math.hypot(x - HOME.x, z - HOME.z) < 14 || (x > 160 && x < 170 && z > DROPOFF.z0 - 8 && z < DROPOFF.z1 + 4);
 
   for (let bi = 0; bi < CITY.N; bi++)
     for (let bj = 0; bj < CITY.N; bj++) {
@@ -547,7 +550,7 @@ export function buildCityDetail(scene, { blds, lamps, trees, signs, signColors, 
     streaks.push({ x: sg.x + sg.nx * 0.5, z: sg.z + sg.nz * 0.5, s: [sg.idx < 0 ? 1.6 : 1.1, sg.y, 1], color: col });
   }
   const st = streakMesh(streaks);
-  if (st) scene.add(st);
+  if (st) scene.add(tod(st, 'visible', true, false)); // dry by morning
 
   // ---- Cars parked in the speedway lot: built just after the first frame
   // (the lot is off screen until a race ends).
@@ -584,7 +587,7 @@ function buildParkedCars(scene, r, vc) {
     }
   }
   // The lot lamps are glow only, so a faint warm fill stands in for their light.
-  const paint = std({ vertexColors: true, roughness: 0.32, metalness: 0.35, envMapIntensity: 1.4, emissive: 0x3a2a14, emissiveIntensity: 0.5 });
+  const paint = tod(std({ vertexColors: true, roughness: 0.32, metalness: 0.35, envMapIntensity: 1.4, emissive: 0x3a2a14, emissiveIntensity: 0.5 }), 'emissiveIntensity', 0.5, 0.05);
   paint.onBeforeCompile = (sh) => {
     // Scale the fill by the paint colour, so dark glass stays dark.
     sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;');
