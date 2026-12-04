@@ -73,7 +73,7 @@ export class Impairment {
     this.held = null;
 
     const drift = Math.sin(t * 0.37 + 1.1) * 0.55 + Math.sin(t * 0.91 + 0.3) * 0.3 + Math.sin(t * 2.3) * 0.15;
-    const steer = clamp(d.steer * (1 + 0.5 * k) + drift * 0.11 * k, -1, 1);
+    const steer = clamp(d.steer * (1 + 0.3 * k) + drift * 0.12 * k, -1, 1);
     const throttle = clamp(d.throttle * (1 + 0.18 * k * Math.sin(t * 0.8 + 0.5)), 0, 1);
     return { steer, throttle, brake: d.brake, handbrake: d.handbrake, sleeping: false };
   }
@@ -81,13 +81,14 @@ export class Impairment {
 
 export function visuals(bac) {
   return {
-    double: smooth(0.03, 0.2, bac),
-    blur: smooth(0.05, 0.25, bac),
-    warp: smooth(0.05, 0.22, bac),
-    vignette: smooth(0.03, 0.25, bac),
-    desat: 0.45 * smooth(0.1, 0.3, bac),
-    after: 0.84 * smooth(0.04, 0.2, bac),
-    sway: smooth(0.02, 0.18, bac),
+    double: smooth(0.02, 0.16, bac),
+    blur: smooth(0.04, 0.2, bac),
+    warp: smooth(0.02, 0.18, bac),
+    vignette: smooth(0.02, 0.22, bac),
+    desat: 0.4 * smooth(0.12, 0.3, bac),
+    after: 0.88 * smooth(0.03, 0.17, bac),
+    sway: smooth(0.015, 0.15, bac),
+    chroma: smooth(0.03, 0.18, bac),
   };
 }
 
@@ -101,6 +102,8 @@ export const DrunkShader = {
     uWarp: { value: 0 },
     uVignette: { value: 0 },
     uDesat: { value: 0 },
+    uChroma: { value: 0 },
+    uHit: { value: 0 },
     uDark: { value: 0 },
     uFlash: { value: 0 },
     uFlashColor: { value: [1, 1, 1] },
@@ -110,38 +113,48 @@ export const DrunkShader = {
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
   `,
+  // uHit spikes on every swig and fades over a couple of seconds: the view swells,
+  // the double image splits wider, the world lurches and goes warm.
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uDouble, uBlur, uWarp, uVignette, uDesat, uDark, uFlash, uAspect;
+    uniform float uTime, uDouble, uBlur, uWarp, uVignette, uDesat, uChroma, uHit, uDark, uFlash, uAspect;
     uniform vec3 uFlashColor;
     varying vec2 vUv;
-    vec3 samp(vec2 uv) {
+    vec3 samp(vec2 uv, vec2 ca) {
       vec3 c = texture2D(tDiffuse, uv).rgb;
       if (uBlur > 0.002) {
-        float r = uBlur * 0.0065;
+        float r = uBlur * 0.009;
         c += texture2D(tDiffuse, uv + vec2(r, 0.0)).rgb;
         c += texture2D(tDiffuse, uv - vec2(r, 0.0)).rgb;
         c += texture2D(tDiffuse, uv + vec2(0.0, r * uAspect)).rgb;
         c += texture2D(tDiffuse, uv - vec2(0.0, r * uAspect)).rgb;
         c *= 0.2;
       }
+      if (uChroma > 0.002) {
+        c.r = mix(c.r, texture2D(tDiffuse, uv + ca).r, 0.75);
+        c.b = mix(c.b, texture2D(tDiffuse, uv - ca).b, 0.75);
+      }
       return c;
     }
     void main() {
-      vec2 uv = vUv;
       float t = uTime;
+      vec2 uv = 0.5 + (vUv - 0.5) * (1.0 - 0.04 * uHit * (0.7 + 0.3 * sin(t * 7.0)));
+      float wa = uWarp + uHit * 0.9;
       vec2 w = vec2(sin(uv.y * 7.0 + t * 1.1) + sin(uv.y * 3.1 - t * 0.7),
                     cos(uv.x * 6.0 + t * 0.9) + sin(uv.x * 2.3 + t * 0.5));
-      uv += w * uWarp * 0.0035 + vec2(sin(t * 0.43), cos(t * 0.37)) * uWarp * 0.005;
-      float sep = uDouble * (0.011 + 0.008 * sin(t * 0.6));
-      vec2 off = vec2(sep, sep * 0.3 * sin(t * 0.9));
-      vec3 col = (uDouble > 0.002) ? 0.5 * (samp(uv - off) + samp(uv + off)) : samp(uv);
+      uv += w * wa * 0.0055 + vec2(sin(t * 0.43), cos(t * 0.37)) * wa * 0.008;
+      float dbl = uDouble + uHit * 0.8;
+      float sep = dbl * (0.016 + 0.011 * sin(t * 0.6));
+      vec2 off = vec2(sep, sep * 0.35 * sin(t * 0.9));
+      vec2 ca = (uv - 0.5) * (uChroma + uHit * 0.6) * 0.016;
+      vec3 col = (dbl > 0.002) ? 0.5 * (samp(uv - off, ca) + samp(uv + off, ca)) : samp(uv, ca);
+      col = mix(col, col * vec3(1.18, 0.96, 0.68), uHit * 0.45);
       float l = dot(col, vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(l), uDesat);
       vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
       float d = length(p);
-      float inner = mix(0.62, 0.18, uVignette);
-      float vig = 1.0 - smoothstep(inner, inner + 0.55, d) * mix(0.45, 0.96, uVignette);
+      float inner = mix(0.62, 0.14, uVignette) + sin(t * 1.3) * 0.04 * uVignette;
+      float vig = 1.0 - smoothstep(inner, inner + 0.55, d) * mix(0.45, 0.97, uVignette);
       col *= vig;
       col = mix(col, uFlashColor * 2.0, uFlash);
       col *= (1.0 - uDark);

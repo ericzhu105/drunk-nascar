@@ -1,4 +1,4 @@
-// Keyboard + gamepad + mouse. Keyboard steering is ramped so it feels like turning a wheel.
+// Keyboard + gamepad + mouse. Keys are smoothed so they feel like a wheel and pedals.
 // Holding either mouse button on the game view and dragging looks around the car.
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -55,19 +55,28 @@ export class Input {
     const left = k.has('KeyA') || k.has('ArrowLeft');
     const right = k.has('KeyD') || k.has('ArrowRight');
     const want = (left ? 1 : 0) - (right ? 1 : 0);
-    if (want !== 0) {
-      const rate = this.kbSteer * want < 0 ? 6 : 2.6; // snap back faster when reversing
-      this.kbSteer = clamp(this.kbSteer + want * rate * dt, -1, 1);
-    } else {
-      const d = Math.min(Math.abs(this.kbSteer), 4.5 * dt);
-      this.kbSteer -= Math.sign(this.kbSteer) * d;
-    }
-    let steer = this.kbSteer;
-    // Keys ramp the pedal instead of slamming it.
+    // Keys drive critically damped springs, so the wheel and pedals start gently,
+    // move fastest in the middle and settle without overshoot (an S-curve, not a
+    // linear ramp). Letting go returns a little faster than pressing.
+    const S = this.springs || (this.springs = { steer: [0, 0], thr: [0, 0], brk: [0, 0] });
+    const n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
+    const spring = (s, target, w) => {
+      for (let i = 0; i < n; i++) {
+        s[1] += (w * w * (target - s[0]) - 2 * w * s[1]) * h;
+        s[0] += s[1] * h;
+      }
+      if (s[0] > 1) { s[0] = 1; s[1] = Math.min(0, s[1]); }
+      if (s[0] < -1) { s[0] = -1; s[1] = Math.max(0, s[1]); }
+    };
+    spring(S.steer, want, want === 0 ? 11 : want * S.steer[0] < 0 ? 13 : 8.5);
     const wantThr = k.has('KeyW') || k.has('ArrowUp') ? 1 : 0;
-    this.kbThr = wantThr ? Math.min(1, (this.kbThr || 0) + dt * 3.2) : Math.max(0, (this.kbThr || 0) - dt * 6);
-    let throttle = this.kbThr;
-    let brake = k.has('KeyS') || k.has('ArrowDown') ? 1 : 0;
+    const wantBrk = k.has('KeyS') || k.has('ArrowDown') ? 1 : 0;
+    spring(S.thr, wantThr, wantThr ? 7 : 12);
+    spring(S.brk, wantBrk, wantBrk ? 13 : 16);
+    this.kbSteer = S.steer[0];
+    let steer = this.kbSteer;
+    let throttle = Math.max(0, S.thr[0]);
+    let brake = Math.max(0, S.brk[0]);
     let handbrake = k.has('Space') ? 1 : 0;
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];

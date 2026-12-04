@@ -31,6 +31,16 @@ const LIVERIES = [
   { color: 0x23262b, accent: '#ff7a00', number: 86, sponsor: 'SHOTGUN SODA' },
 ];
 const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+// Drunk drive: a shot of vodka every SWIG_GAP seconds, each worth SWIG_BAC. The
+// first one, and every SIP_CINE-th after it, stops you for the full drinking
+// cutscene; the rest you take while you drive. From 0.040 that blacks you out
+// (0.30) in a little over two minutes.
+const SWIG_GAP = 5, SWIG_BAC = 0.01, SIP_CINE = 4;
+// Points tick up while you're moving, faster the drunker you are (x1 sober, about
+// x4 at 0.10, x8 at 0.25). Level L needs levelAt(L) points: 150, 450, 900, 1500...
+// Getting home adds HOME_BONUS.
+const PTS_RATE = 4, HOME_BONUS = 500;
+const levelAt = (L) => 75 * (L - 1) * L;
 
 const FACTS = [
   'Every day about 37 people in the US die in drunk-driving crashes, one every 39 minutes (NHTSA).',
@@ -77,6 +87,7 @@ export class Game {
 
   clearCars(keepPlayer = false) {
     if (this.cine) this.endCine();
+    this.stopSwig();
     for (const c of this.cars) {
       if (keepPlayer && c === this.player) continue;
       this.scene.remove(c.mesh.root);
@@ -268,8 +279,8 @@ export class Game {
     this.hud.message('GET HOME', b >= 0.08 ? `BAC ${b.toFixed(3)}. That's over the legal limit.` : `BAC ${b.toFixed(3)}.`, 3.5, b >= 0.08 ? 'bad' : '');
   }
 
-  // The main mode: leave the bar with a bottle and drive. You keep drinking, the
-  // city keeps moving, and the score is how long you last.
+  // The main mode: leave the bar with a bottle of vodka and get home. A shot every
+  // few seconds, the city keeps moving, and the clock is how long it took.
   startSim() {
     this.audio.init();
     this.clearCars();
@@ -284,21 +295,26 @@ export class Game {
     this.driveFrom = 'sim';
     this.simT = 0;
     this.simDist = 0;
-    this.drinkGap = 15;
-    this.nextDrink = 15;
+    this.drinkGap = SWIG_GAP;
+    this.nextDrink = SWIG_GAP;
+    this.swigs = 0;
+    this.bottle = 1;
+    this.score = 0;
+    this.level = 1;
+    if (this.drinkView) this.drinkView.setLevel(1);
     this.blackout = false;
     this.slowmo = 1;
     this.hud.show(true);
     this.hud.setRaceMode(false);
     this.hud.setSimMode(true);
     this.hud.setLimit(true);
-    this.hud.setObjective('');
-    this.marker.visible = false;
+    this.hud.setObjective('Get home');
+    this.marker.visible = true;
     this.rig.apply(this.player);
     this.ui.hideAll();
     clearTimeout(this.goTimer);
     this.hud.countdown('');
-    this.hud.message('LAST CALL', "BAC 0.040 and a bottle for the road. Keep driving. Don't get caught.", 4, 'amber');
+    this.hud.message('GET HOME', `BAC 0.040 and a bottle of vodka. A shot every ${SWIG_GAP} seconds. Don't black out, don't get caught.`, 4, 'amber');
   }
 
   updateSim(dt) {
@@ -307,27 +323,83 @@ export class Game {
     this.simDist += p.speed * dt;
     this.nextDrink -= dt;
     if (this.nextDrink <= 0) {
-      this.drinkGap = Math.max(10, this.drinkGap - 1);
-      this.nextDrink = this.drinkGap;
+      this.nextDrink += this.drinkGap;
       this.sip();
     }
     if (this.drunk.bac >= 0.3) this.passOut();
     // More patrols the longer you stay out.
-    this.city.nCops = Math.min(5, 2 + Math.floor(this.simT / 75));
-    this.hud.sim({ t: this.simT, dist: this.simDist, next: this.nextDrink });
+    this.city.nCops = Math.min(5, 2 + Math.floor(this.simT / 60));
+    if (p.speed > 2 && !p.wrecked) {
+      this.score += dt * PTS_RATE * (1 + 30 * this.drunk.bac);
+      while (this.score >= levelAt(this.level + 1)) {
+        this.level++;
+        this.hud.levelUp(this.level);
+        this.audio.chime();
+      }
+    }
+    const lo = levelAt(this.level), hi = levelAt(this.level + 1);
+    this.hud.sim({ t: this.simT, bottle: this.bottle, next: this.nextDrink, score: this.score, level: this.level, prog: (this.score - lo) / (hi - lo) });
+    const dist = this.pointHome(p);
+    if (dist < 9 && p.speed < 4 && this.mode === 'sim') this.end('home');
   }
 
+  // A shot of vodka. The first one, and every SIP_CINE-th after it, stops the clock
+  // for the full drink; the rest come up while you keep driving.
   sip() {
     const from = this.drunk.target;
-    this.drunk.drink(0.02);
+    this.drunk.drink(SWIG_BAC);
+    this.swigs++;
+    this.bottle = Math.max(0.04, 1 - this.swigs * 0.032);
     const est = this.drunk.target;
-    const line = est >= 0.25 ? 'You can barely keep your eyes open.' : est >= 0.15 ? 'The road is starting to swim.' : est >= 0.08 ? "You're over the legal limit." : 'Just one more.';
-    const title = `DRINK #${this.drunk.shots}`, tone = est >= 0.08 ? 'bad' : 'amber';
-    if (this.startDrink('beer', from, est, title, line, tone)) return;
+    const n = this.swigs;
+    if (n % SIP_CINE === 1) {
+      const line = est >= 0.25 ? 'You can barely keep your eyes open.' : est >= 0.15 ? 'The road is starting to swim.' : est >= 0.08 ? "You're over the legal limit." : n === 1 ? 'For the road.' : 'Just one more.';
+      if (this.drinkView) this.drinkView.setLevel(this.bottle + 0.032);
+      if (this.startDrink('bottle', from, est, `SHOT #${n} · VODKA`, line, est >= 0.08 ? 'bad' : 'amber')) return;
+    }
+    this.hud.swigPop(`SHOT #${n} · VODKA`, `+${SWIG_BAC.toFixed(3)} BAC`, est >= 0.08);
+    if (this.startSwig()) return;
     this.audio.clink();
     this.hud.flash('rgba(255,170,40,0.45)');
     this.rig.kick(0.25);
-    this.hud.message(title, `BAC heading to ${est.toFixed(3)}. ${line}`, 2.4, tone);
+  }
+
+  startSwig() {
+    if (!this.drinkView || !this.player || this.cine) return false;
+    this.drinkView.setLevel(this.bottle + 0.032);
+    this.swig = { t: 0, glug: 0, breathed: false };
+    this.drinkPass.enabled = true;
+    return true;
+  }
+
+  stopSwig() {
+    if (!this.swig) return;
+    this.swig = null;
+    if (this.drinkView) this.drinkView.hide();
+    if (!this.cine) this.drinkPass.enabled = false;
+  }
+
+  // Runs after the camera is placed. Returns how far the head tips back.
+  updateSwig(dt) {
+    const w = this.swig, D = DRINKS.swig;
+    w.t += dt;
+    if (w.t >= D.end) {
+      this.drinkView.setLevel(this.bottle);
+      this.stopSwig();
+      return 0;
+    }
+    const head = this.drinkView.pose('swig', w.t);
+    while (w.glug < D.glugs.length && w.t >= D.glugs[w.glug]) {
+      this.audio.glug(0, 0.9 + Math.random() * 0.2);
+      this.hit = Math.min(1, (this.hit || 0) + 0.6);
+      if (w.glug === 0) this.rig.kick(0.35);
+      w.glug++;
+    }
+    if (!w.breathed && w.t >= D.exhale) {
+      w.breathed = true;
+      this.audio.exhale();
+    }
+    return head;
   }
 
   passOut() {
@@ -440,6 +512,7 @@ export class Game {
   // you drink in first person, then it swoops back out and the game carries on.
   startDrink(kind, from, to, title, sub, tone) {
     if (!this.drinkView || !this.player || this.cine) return false;
+    this.stopSwig();
     const cam = this.rig.camera;
     const inside = this.rig.mode === 'cockpit';
     const c = (this.cine = {
@@ -514,11 +587,13 @@ export class Game {
       setCockpitView(m, true);
       while (c.glug < D.glugs.length && s >= D.glugs[c.glug]) {
         this.audio.glug(0, c.kind === 'shot' ? 1.3 : 0.9 + Math.random() * 0.2);
+        this.hit = Math.min(1, (this.hit || 0) + 0.4);
         c.glug++;
       }
       if (!c.breathed && s >= D.exhale) {
         c.breathed = true;
         this.audio.exhale();
+        if (c.kind === 'bottle') this.drinkView.setLevel(this.bottle);
       }
       // The caption's BAC climbs while you swallow.
       const g0 = D.glugs[0], g1 = D.glugs[D.glugs.length - 1] + 0.2;
@@ -583,7 +658,15 @@ export class Game {
     // Player controls through the impairment filter.
     let proc = null;
     if (this.player) {
-      proc = this.impair.process(inp.state, sdt, this.drunk.bac);
+      // Full lock at speed asks far more grip than the tyres have and snaps the car
+      // round. Scale the steering so full left or right is about the grip limit at
+      // any speed: the car carves instead of spinning.
+      const P = this.player, st = inp.state, u = Math.abs(P.u || 0);
+      const lim = Math.max(0.3, Math.min(1, (9.5 * P.wb) / (Math.max(1, u * u) * P.maxSteerAt(u))));
+      const raw = this.rawIn || (this.rawIn = {});
+      Object.assign(raw, st);
+      raw.steer = st.steer * lim;
+      proc = this.impair.process(raw, sdt, this.drunk.bac);
       const pi = this.player.input;
       if (this.mode === 'countdown') {
         pi.throttle = 0; pi.brake = 0; pi.steer = 0; pi.handbrake = 1;
@@ -742,12 +825,18 @@ export class Game {
   updateDrive(dt) {
     const p = this.player;
     this.driveT += dt;
+    const dist = this.pointHome(p);
+    if (dist < 9 && p.speed < 4) this.end('home');
+  }
+
+  // Aim the objective arrow at home and say how far it is.
+  pointHome(p) {
     const dx = HOME.x - p.x, dz = HOME.z - p.z;
     const dist = Math.hypot(dx, dz);
     const ang = Math.atan2(dx, dz) - p.yaw;
     this.hud.objectiveArrow(-ang, dist);
-    this.hud.setObjective(`Get home · ${dist > 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'}`);
-    if (dist < 9 && p.speed < 4) this.end('home');
+    this.hud.setObjective(dist < 25 ? 'Home · pull up and stop' : `Get home · ${dist > 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'}`);
+    return dist;
   }
 
   resetPlayer() {
@@ -771,6 +860,7 @@ export class Game {
 
   end(kind) {
     const p = this.player;
+    this.stopSwig();
     this.mode = 'ended';
     this.audio.silenceCar();
     const b = this.drunk.bac, peak = this.drunk.peak;
@@ -780,16 +870,18 @@ export class Game {
     let d;
     const sim = this.driveFrom === 'sim';
     const onRoad = mmss(sim ? this.simT : this.driveT || 0);
-    const miles = ((sim ? this.simDist : 0) / 1609.34).toFixed(2) + ' mi';
-    let best = 0;
-    if (sim) {
-      best = Math.max(+(localStorage.getItem('dn-best-sim') || 0), this.simT);
-      localStorage.setItem('dn-best-sim', String(best));
+    if (sim && kind === 'home') this.score += HOME_BONUS;
+    const pts = Math.round(this.score || 0);
+    let best = +(localStorage.getItem('dn-best-score') || 0);
+    if (sim && pts > best) {
+      best = pts;
+      localStorage.setItem('dn-best-score', String(best));
     }
-    const simStats = () => [['On the road', onRoad], ['Distance', miles], ['Peak BAC', peak.toFixed(3)], ['Best', mmss(best)]];
+    const swigs = this.swigs || 0;
+    const simStats = () => [['Points', pts.toLocaleString()], ['Level', String(this.level || 1)], ['On the road', onRoad], ['Shots', String(swigs)], ['Peak BAC', peak.toFixed(3)], ['Best', best.toLocaleString()]];
     if (kind === 'arrest') {
       const bb = this.arrestBac || b;
-      d = { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer${sim ? ` after ${onRoad} on the road and ${this.drunk.shots} drinks` : ''}. A night in a cell, a suspended license and a court date.`, stats: sim ? simStats() : [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']], fact: DUI_FACT };
+      d = { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer${sim ? ` after ${onRoad} on the road and ${swigs} shots of vodka` : ''}. A night in a cell, a suspended license and a court date.`, stats: sim ? simStats() : [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']], fact: DUI_FACT };
     } else if (kind === 'busted') {
       const pt = this.arrestInfo ? this.arrestInfo.t : 0;
       d = { tone: 'bad', title: 'Busted.', sub: `You ran from police for ${mmss(pt)} with a BAC of ${b.toFixed(3)}. ` + (b >= 0.08 ? 'Fleeing an officer is charged on top of the DUI.' : 'You were under the limit, but fleeing an officer is a crime on its own.'), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Chase', mmss(pt)], ['Legal limit', '0.080']], fact: DUI_FACT };
@@ -799,6 +891,8 @@ export class Game {
       d = { tone: 'bad', title: 'You crashed.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)} after ${onRoad} on the road.` : `Your car was wrecked after ${onRoad} on the road, at a BAC of ${b.toFixed(3)}.`, stats: simStats() };
     } else if (kind === 'ride') {
       d = { tone: 'good', title: 'Smart call.', sub: `You took a ride home at BAC ${b.toFixed(3)}. Your car can wait until morning.`, stats: [['Shots', this.drunk.shots], ['Peak BAC', peak.toFixed(3)], ['Ride', '~$30'], ['People hurt', '0']] };
+    } else if (kind === 'home' && sim) {
+      d = { tone: 'warn', title: 'You made it home.', sub: `${onRoad} on the road, ${swigs} shots of vodka, a peak BAC of ${peak.toFixed(3)} (+${HOME_BONUS} points for getting home). This time. Your reactions were about ${delay}s slower than sober and you probably didn't feel it.`, stats: simStats() };
     } else if (kind === 'home') {
       d = { tone: 'warn', title: 'You made it home.', sub: `This time. At a peak BAC of ${peak.toFixed(3)} your reactions were about ${delay}s slower than sober, and you probably didn't feel it.`, stats: [['Peak BAC', peak.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Damage', Math.round(p.damage) + '%'], ['Legal limit', '0.080']] };
     } else if (kind === 'dnf') {
@@ -888,13 +982,20 @@ export class Game {
     if (!focus) return;
     this.vis = visuals(this.drunk.bac);
     this.rig.update(dt, focus, t, this.vis.sway);
+    if (this.swig) {
+      const head = this.updateSwig(dt * this.slowmo);
+      if (this.rig.mode === 'cockpit') {
+        this.rig.camera.rotateX(head * 0.7);
+        this.rig.camera.rotateZ(-head * 0.08);
+      }
+    }
     this.world.followShadow(focus.x, 0, focus.z);
     this.applyDrunkFx(dt, this.drunk.bac, this.blackout || (proc && proc.sleeping));
     this.hud.update(dt, { car: focus, drunk: this.drunk, cam: this.rig.mode });
     this.updatePoliceView();
     const blink = (this.time * 4) % 1 < 0.5;
     const others = this.cars.filter((c) => c !== focus).map((c) => ({ x: c.x, z: c.z, color: c.lightsOn ? (blink ? '#ff3344' : '#4d7dff') : c.mmColor || c.color }));
-    this.hud.minimap({ car: focus, others, target: this.mode === 'drive' ? HOME : null, race: !!focus.race });
+    this.hud.minimap({ car: focus, others, target: this.mode === 'drive' || this.driveFrom === 'sim' ? HOME : null, race: !!focus.race });
     this.audio.update(focus, focus.input.throttle, this.drunk.bac);
     this.marker.rotation.y += dt;
   }
@@ -940,6 +1041,9 @@ export class Game {
     u.uWarp.value = v.warp;
     u.uVignette.value = v.vignette;
     u.uDesat.value = v.desat;
+    u.uChroma.value = v.chroma;
+    this.hit = (this.hit || 0) * Math.exp(-dt * 1.5);
+    u.uHit.value = this.hit;
     const dark = sleeping ? 0.96 : 0;
     u.uDark.value += (dark - u.uDark.value) * Math.min(1, dt * (sleeping ? 9 : 4));
     this.afterPass.uniforms.damp.value = v.after;

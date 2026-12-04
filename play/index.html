@@ -55,6 +55,22 @@
     #sim-info .lbl { font: 700 11px var(--font); letter-spacing: 0.22em; opacity: 0.65; }
     #sim-info .val { font: italic 800 24px var(--font); }
     #sim-drink.soon { color: var(--amber); }
+    .mini-bottle { position: relative; display: inline-block; width: 12px; height: 22px; margin-right: 7px; vertical-align: -3px; border: 2px solid rgba(255,255,255,0.8); border-radius: 3px 3px 4px 4px; overflow: hidden; }
+    .mini-bottle::before { content: ''; position: absolute; left: 2px; right: 2px; top: -8px; height: 8px; }
+    .mini-bottle i { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; background: linear-gradient(#e6f2ff, #9ec4ea); transition: height 0.4s; }
+    #swig-pop { position: absolute; left: 190px; bottom: 150px; opacity: 0; pointer-events: none; font: italic 800 20px var(--font); color: var(--amber); text-shadow: 0 2px 10px rgba(0,0,0,0.8); }
+    #swig-pop b { display: block; font-weight: 900; letter-spacing: 0.04em; }
+    #swig-pop span { font: italic 900 30px var(--font); color: #fff; }
+    #swig-pop.bad span { color: var(--red); }
+    #swig-pop.go { animation: swigpop 1.9s ease-out; }
+    @keyframes swigpop { 0% { opacity: 0; transform: translateY(14px); } 12% { opacity: 1; transform: translateY(0); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-26px); } }
+    .score-box .lvbar { height: 3px; margin-top: 5px; background: rgba(255,255,255,0.15); border-radius: 2px; overflow: hidden; }
+    .score-box .lvbar i { display: block; height: 100%; width: 0; background: var(--amber); transition: width 0.3s; }
+    #lvup { position: absolute; left: 30px; top: 104px; opacity: 0; pointer-events: none; font: italic 900 18px var(--font); letter-spacing: 0.14em; color: var(--amber); text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+    #lvup.go { animation: lvup 2.4s ease-out; }
+    @keyframes lvup { 0% { opacity: 0; transform: translateX(-8px); } 10% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+    #bac-panel.gulp { animation: gulp 0.7s ease-out; }
+    @keyframes gulp { 0% { box-shadow: 0 0 0 0 rgba(255,170,40,0.9); } 100% { box-shadow: 0 0 0 18px rgba(255,170,40,0); } }
 
     #police { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); padding: 10px 22px 12px; min-width: 300px; text-align: center; }
     #police.below { top: 80px; }
@@ -143,9 +159,9 @@
     .controls { margin-top: 22px; font: 600 14px/1.7 var(--font); opacity: 0.7; }
     .controls b { display: inline-block; min-width: 92px; color: var(--amber); }
 
-    .result { display: flex; gap: 26px; margin: 14px 0 6px; }
-    .result div span { display: block; font: 700 12px var(--font); letter-spacing: 0.2em; opacity: 0.6; }
-    .result div b { font: italic 900 40px var(--font); }
+    .result { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px 22px; margin: 14px 0 6px; }
+    .result div span { display: block; font: 700 12px var(--font); letter-spacing: 0.2em; opacity: 0.6; white-space: nowrap; }
+    .result div b { font: italic 900 38px var(--font); white-space: nowrap; }
     .note { font: 600 20px/1.4 var(--font); margin: 12px 0 24px; }
     #end[data-tone="bad"] h1 { color: var(--red); }
     #end[data-tone="good"] h1 { color: var(--green); }
@@ -166,8 +182,9 @@
     <div id="tower" class="panel"></div>
     <div id="sim-info" class="panel hidden">
       <div><div class="lbl">ON THE ROAD</div><div class="big" id="sim-time">0:00</div></div>
-      <div><div class="lbl">DISTANCE</div><div class="val" id="sim-dist">0.00 mi</div></div>
-      <div><div class="lbl">NEXT DRINK</div><div class="val" id="sim-drink">15s</div></div>
+      <div class="bottle-box"><div class="lbl">VODKA</div><div class="val"><span class="mini-bottle"><i id="sim-bottle-fill"></i></span><span id="sim-bottle-pct">100%</span></div></div>
+      <div><div class="lbl">NEXT SHOT</div><div class="val" id="sim-drink">5s</div></div>
+      <div class="score-box"><div class="lbl">POINTS · <span id="sim-lv">LV 1</span></div><div class="val" id="sim-score">0</div><div class="lvbar"><i id="sim-lvfill"></i></div></div>
     </div>
     <div id="police" class="panel hidden"><div id="police-title"></div><div id="police-sub"></div><div class="bar"><div id="police-fill"></div></div></div>
     <div id="limit" class="hidden"><small>SPEED<br />LIMIT</small><b>30</b></div>
@@ -182,6 +199,8 @@
       <div class="bac-bar"><div id="bac-fill"></div><div class="legal" title="0.08 legal limit"></div></div>
     </div>
     <div id="speedo" class="panel"><div id="gear">N</div><div id="speed">0</div><div class="unit">MPH</div></div>
+    <div id="lvup"></div>
+    <div id="swig-pop"></div>
     <div id="message"><div id="msg-title"></div><div id="msg-sub"></div></div>
     <div id="countdown" class="hidden"></div>
     <div id="keys">W/S throttle · brake &nbsp;·&nbsp; A/D steer &nbsp;·&nbsp; Space handbrake &nbsp;·&nbsp; C camera &nbsp;·&nbsp; Drag mouse to look &nbsp;·&nbsp; R reset &nbsp;·&nbsp; Esc pause</div>
@@ -200,8 +219,8 @@
   <div id="menu" class="screen">
     <div class="card">
       <h1>DRUNK<br /><span>NASCAR</span></h1>
-      <p class="tag">A drunk-driving simulator. You leave the bar with a bottle and keep drinking as you drive. Traffic, red lights, cops. How long can you last?</p>
-      <button class="btn" id="play-sim">Drunk drive<small>Endless city drive. Your BAC only goes up. Don't get pulled over.</small></button>
+      <p class="tag">A drunk-driving simulator. You leave the bar with a bottle of vodka and keep drinking as you drive. Traffic, red lights, cops. Can you make it home?</p>
+      <button class="btn" id="play-sim">Drunk drive<small>Get home across the city. A shot of vodka every 5 seconds. Don't get pulled over.</small></button>
       <button class="btn alt" id="play-race">Race night<small>6 laps at the speedway, one shot per lap, then get home</small></button>
       <div class="controls">
         <div><b>W / ↑</b> throttle &nbsp; <b>S / ↓</b> brake, reverse</div>

@@ -8,7 +8,7 @@ const X0 = -330, Z0 = -320, X1 = 330, Z1 = 660, S = 1.25; // minimap base: px pe
 export class Hud {
   constructor() {
     this.el = {};
-    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'damage-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-dist', 'sim-drink', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo'])
+    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'damage-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-bottle-fill', 'sim-bottle-pct', 'sim-drink', 'sim-score', 'sim-lv', 'sim-lvfill', 'lvup', 'swig-pop', 'bac-panel', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo'])
       this.el[id] = $(id);
     this.mm = this.el.minimap.getContext('2d');
     this.base = this.drawBase();
@@ -31,11 +31,36 @@ export class Hud {
     this.el.limit.classList.toggle('hidden', !on);
     if (!on) this.el.speedo.classList.remove('over');
   }
-  sim({ t, dist, next }) {
+  sim({ t, bottle, next, score, level, prog }) {
     this.el['sim-time'].textContent = mmss(t);
-    this.el['sim-dist'].textContent = (dist / 1609.34).toFixed(2) + ' mi';
+    this.el['sim-score'].textContent = Math.floor(score).toLocaleString();
+    this.el['sim-lv'].textContent = 'LV ' + level;
+    this.el['sim-lvfill'].style.width = Math.max(0, Math.min(100, prog * 100)) + '%';
+    this.el['sim-bottle-fill'].style.height = Math.round(bottle * 100) + '%';
+    this.el['sim-bottle-pct'].textContent = Math.round(bottle * 100) + '%';
     this.el['sim-drink'].textContent = Math.max(0, Math.ceil(next)) + 's';
-    this.el['sim-drink'].classList.toggle('soon', next < 5);
+    this.el['sim-drink'].classList.toggle('soon', next < 1.5);
+  }
+  // Small and out of the way: a line under the top-left panel, then it fades.
+  levelUp(level) {
+    const e = this.el.lvup;
+    e.textContent = `LEVEL ${level}`;
+    e.classList.remove('go');
+    void e.offsetWidth;
+    e.classList.add('go');
+  }
+  // A little "+0.010 BAC" that floats up beside the BAC meter on every swig.
+  swigPop(title, sub, bad) {
+    const e = this.el['swig-pop'];
+    e.innerHTML = `<b>${title}</b><span>${sub}</span>`;
+    e.classList.toggle('bad', !!bad);
+    e.classList.remove('go');
+    void e.offsetWidth;
+    e.classList.add('go');
+    const p = this.el['bac-panel'];
+    p.classList.remove('gulp');
+    void p.offsetWidth;
+    p.classList.add('gulp');
   }
   // st: null, { mode: 'watch', sus }, or { mode: 'pursuit', level, units, lost, evading, pull }
   police(st) {

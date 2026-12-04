@@ -193,6 +193,23 @@ export class Audio {
       o.stop(t + 0.55);
     }
   }
+  // Level up: two soft rising sine notes, quiet enough not to step on the drive.
+  chime() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    [[660, 0], [990, 0.11]].forEach(([fr, d]) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = fr;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + d);
+      g.gain.exponentialRampToValueAtTime(0.09, t + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + d + 0.45);
+      o.connect(g).connect(this.master);
+      o.start(t + d);
+      o.stop(t + d + 0.5);
+    });
+  }
   beep(freq, dur = 0.18) {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;

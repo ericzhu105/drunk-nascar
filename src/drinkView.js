@@ -1,5 +1,5 @@
-// First-person drink: your right hand brings a beer bottle (a shot glass on race
-// night) up to your mouth. It lives in its own little scene drawn over the main one,
+// First-person drink: your right hand brings a bottle of vodka (a shot glass on
+// race night) up to your mouth. It lives in its own little scene drawn over the main one,
 // with its own camera and lights, so it never clips into the dashboard.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -11,8 +11,9 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // Hand poses in camera space (metres; x right, y up, -z ahead). tip: where the
 // bottle's mouth is; dir: which way the bottle points (base -> mouth); roll: turn
 // about the bottle so the knuckles face out; head: how far the head tips back.
-const BEER = {
-  len: 0.228,
+const BOTTLE = {
+  len: 0.3,
+  prop: 'vodka',
   keys: [
     // [time s, tip, dir, roll, head]
     [0.0, V(0.36, -0.52, -0.42), V(-0.1, 1, 0.08), 0, 0],
@@ -32,6 +33,7 @@ const BEER = {
 };
 const SHOT = {
   len: 0.062,
+  prop: 'shot',
   keys: [
     [0.0, V(0.3, -0.42, -0.36), V(-0.1, 1, 0.1), 0, 0],
     [0.38, V(0.07, -0.06, -0.25), V(-0.25, 0.9, 0.3), -0.1, 0.03],
@@ -44,7 +46,26 @@ const SHOT = {
   exhale: 1.0,
   end: 1.45,
 };
-export const DRINKS = { beer: BEER, shot: SHOT };
+// The quick swig while you drive (every few seconds): up from the bottom right, a
+// beat upright with the label to you, two gulps at the lips, back down.
+const SWIG = {
+  len: 0.3,
+  prop: 'vodka',
+  keys: [
+    [0.0, V(0.4, -0.6, -0.42), V(-0.05, 1, 0.05), 0, 0],
+    [0.24, V(0.2, 0.11, -0.4), V(-0.1, 1, 0.14), 0, 0],
+    [0.46, V(0.18, 0.115, -0.39), V(-0.16, 1, 0.18), -0.03, 0.02],
+    [0.7, V(0.0, -0.1, -0.15), V(-0.6, -0.6, 0.53), -0.9, 0.3],
+    [0.95, V(-0.002, -0.098, -0.145), V(-0.56, -0.66, 0.5), -0.9, 0.38],
+    [1.2, V(0.0, -0.1, -0.148), V(-0.58, -0.62, 0.52), -0.9, 0.36],
+    [1.45, V(0.12, -0.05, -0.32), V(-0.3, 0.9, 0.3), -0.1, 0.04],
+    [1.7, V(0.4, -0.6, -0.42), V(-0.05, 1, 0.05), 0, 0],
+  ],
+  glugs: [0.78, 1.04],
+  exhale: 1.42,
+  end: 1.7,
+};
+export const DRINKS = { bottle: BOTTLE, swig: SWIG, shot: SHOT };
 
 export class DrinkView {
   constructor(environment) {
@@ -54,8 +75,8 @@ export class DrinkView {
     this.camera = new THREE.PerspectiveCamera(66, 1, 0.01, 4);
     // Night in a car: dim cool fill, a warm streetlight through the windscreen,
     // a cold rim from behind.
-    scene.add(new THREE.HemisphereLight(0x323a4c, 0x140d08, 0.7));
-    const key = new THREE.DirectionalLight(0xffa458, 3.4);
+    scene.add(new THREE.HemisphereLight(0x3a4458, 0x140d08, 0.9));
+    const key = new THREE.DirectionalLight(0xffc08a, 2.5);
     key.position.set(-0.5, 0.9, -0.8);
     scene.add(key);
     const rim = new THREE.DirectionalLight(0x9fb2e8, 0.7);
@@ -67,15 +88,16 @@ export class DrinkView {
 
     this.skin = new THREE.MeshStandardMaterial({ color: 0xb57d5e, roughness: 0.6, emissive: 0x1c0b05 });
     this.sleeve = new THREE.MeshStandardMaterial({ color: 0x2a2e36, roughness: 0.92 });
-    this.beer = this.buildBeer();
+    this.vodka = this.buildVodka();
     this.shot = this.buildShot();
     this.hand = this.buildHand();
     this.arm = this.buildArm();
-    for (const o of [this.beer, this.shot, this.hand, this.arm.group]) {
+    for (const o of [this.vodka, this.shot, this.hand, this.arm.group]) {
       o.visible = false;
       scene.add(o);
     }
     this._q = new THREE.Quaternion();
+    this.gulp = 0.02; // how far one gulp drops the level
     this._m = new THREE.Matrix4();
   }
 
@@ -84,24 +106,55 @@ export class DrinkView {
     this.camera.updateProjectionMatrix();
   }
 
-  buildBeer() {
+  // A tall bottle of vodka: clear glass, clear spirit you can see slosh, a big white
+  // label with VODKA in red, a red cap. Same girth as a long-neck so the hand fits,
+  // with the label above the hand so the fingers never cover it.
+  buildVodka() {
     const g = new THREE.Group();
-    // A long-neck: 6 cm across, 23 cm tall, amber glass.
     const prof = [
-      [0, 0], [0.026, 0], [0.0296, 0.004], [0.0302, 0.014], [0.0302, 0.132], [0.0285, 0.148], [0.023, 0.163], [0.0158, 0.18],
-      [0.0128, 0.196], [0.0118, 0.214], [0.0134, 0.216], [0.0136, 0.226], [0.0112, 0.228], [0.0094, 0.228], [0.0094, 0.21],
+      [0, 0], [0.027, 0], [0.03, 0.003], [0.0302, 0.012], [0.0302, 0.208], [0.0294, 0.218], [0.026, 0.229], [0.0205, 0.238],
+      [0.0148, 0.246], [0.0128, 0.254], [0.0128, 0.28], [0.011, 0.28], [0.011, 0.252], [0.028, 0.22], [0.0284, 0.012], [0.0255, 0.004], [0, 0.004],
     ].map(([r, y]) => new THREE.Vector2(r, y));
-    const glass = new THREE.MeshStandardMaterial({ color: 0x6b3209, roughness: 0.06, metalness: 0.1, emissive: 0x2a0e02, transparent: true, opacity: 0.9, envMapIntensity: 2.2 });
-    g.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 40), glass));
-    // Paper label and a foil neck band.
-    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.0306, 0.0306, 0.074, 40, 1, true), new THREE.MeshStandardMaterial({ map: labelTex(), roughness: 0.7 }));
-    label.position.y = 0.068;
-    label.rotation.y = Math.PI * 0.62;
+    const glass = new THREE.MeshStandardMaterial({ color: 0xdcebf7, roughness: 0.03, transparent: true, opacity: 0.34, depthWrite: false, envMapIntensity: 3, side: THREE.DoubleSide });
+    const bottle = new THREE.Mesh(new THREE.LatheGeometry(prof, 40), glass);
+    bottle.renderOrder = 3;
+    g.add(bottle);
+    // The spirit: clear with a cold blue cast and bright reflections, so it reads as
+    // liquid in glass. Its top is the level, which drops as you drink.
+    const liqGeo = new THREE.CylinderGeometry(0.0276, 0.0276, 1, 32);
+    liqGeo.translate(0, 0.5, 0);
+    const liquid = new THREE.Mesh(liqGeo, new THREE.MeshStandardMaterial({ color: 0xc8e2ff, roughness: 0.02, emissive: 0x16283c, transparent: true, opacity: 0.42, envMapIntensity: 3.5, depthWrite: false }));
+    liquid.position.y = 0.005;
+    liquid.renderOrder = 1;
+    g.add(liquid);
+    g.liquid = liquid;
+    // The label all the way round (front and back panels), above where the hand
+    // grips, so VODKA faces you however the bottle is turned.
+    const tex = vodkaLabel();
+    const label = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0309, 0.0309, 0.082, 64, 1, true, -Math.PI / 2, Math.PI * 2),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.28 }),
+    );
+    label.position.y = 0.168;
+    label.renderOrder = 4;
     g.add(label);
-    const foil = new THREE.Mesh(new THREE.CylinderGeometry(0.0128, 0.0162, 0.026, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.3, metalness: 0.9, envMapIntensity: 1.5 }));
-    foil.position.y = 0.19;
-    g.add(foil);
+    // Red neck band and cap.
+    const red = new THREE.MeshStandardMaterial({ color: 0xc0222a, roughness: 0.35, metalness: 0.4, envMapIntensity: 1.4 });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0134, 0.0136, 0.016, 32, 1, true), red);
+    band.position.y = 0.262;
+    band.renderOrder = 4;
+    g.add(band);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.0138, 0.0138, 0.022, 32), red);
+    cap.position.y = 0.289;
+    g.add(cap);
+    this.setLevel(1, g);
     return g;
+  }
+
+  // How full the bottle is, 0..1.
+  setLevel(level, g = this.vodka) {
+    g.level = Math.max(0.03, Math.min(1, level));
+    g.liquid.scale.y = LIQ_H * g.level;
   }
 
   buildShot() {
@@ -197,7 +250,7 @@ export class DrinkView {
   }
 
   hide() {
-    for (const o of [this.beer, this.shot, this.hand, this.arm.group]) o.visible = false;
+    for (const o of [this.vodka, this.shot, this.hand, this.arm.group]) o.visible = false;
   }
 
   // Pose the hand `s` seconds into a drink. Returns how far the head tips back.
@@ -223,14 +276,20 @@ export class DrinkView {
     _z.crossVectors(_x, dir);
     this._m.makeBasis(_x, dir, _z);
     const q = this._q.setFromRotationMatrix(this._m);
-    const prop = kind === 'beer' ? this.beer : this.shot;
-    const other = kind === 'beer' ? this.shot : this.beer;
+    const prop = D.prop === 'vodka' ? this.vodka : this.shot;
+    const other = D.prop === 'vodka' ? this.shot : this.vodka;
     other.visible = false;
     prop.visible = this.hand.visible = this.arm.group.visible = true;
     prop.quaternion.copy(q);
     prop.position.copy(tip).addScaledVector(dir, -D.len);
     prop.updateMatrix();
     if (kind === 'shot') prop.liquid.scale.y = s > 0.62 ? Math.max(0.02, 1 - (s - 0.62) * 6) : 1;
+    else {
+      // The level visibly drops with each gulp.
+      let gone = 0;
+      for (const gt of D.glugs) gone += ease((s - gt + 0.05) / 0.2);
+      prop.liquid.scale.y = LIQ_H * Math.max(0.03, prop.level - gone * this.gulp);
+    }
     // The hand grips the bottle low (a shot glass is held by its sides).
     this.hand.quaternion.copy(q);
     this.hand.position.copy(prop.position);
@@ -262,35 +321,49 @@ export class DrinkView {
 const _t = new THREE.Vector3(), _d = new THREE.Vector3(), _d2 = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3();
 const _w = new THREE.Vector3(), _e = new THREE.Vector3(), _a = new THREE.Vector3(), _u = new THREE.Vector3(), _u2 = new THREE.Vector3();
 
-// A made-up lager label: cream paper, red oval, black type.
-function labelTex() {
+// A made-up vodka label: white, red rules, huge red VODKA, proof and ABV, printed
+// twice (front and back). Each panel has its own shape on the bottle (pi of a 3 cm
+// bottle by 8.2 cm: ~1.18:1) so the type isn't squashed when it wraps.
+function vodkaLabel() {
+  const W = 620, H = 524;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 160;
+  c.width = W * 2;
+  c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = '#efe4c8';
-  g.fillRect(0, 0, 512, 160);
-  g.fillStyle = '#b3241d';
-  g.fillRect(0, 8, 512, 6);
-  g.fillRect(0, 146, 512, 6);
-  g.beginPath();
-  g.ellipse(256, 80, 120, 58, 0, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = '#d9b35a';
-  g.lineWidth = 4;
-  g.stroke();
-  g.fillStyle = '#fff6e0';
-  g.textAlign = 'center';
-  g.font = 'italic 900 40px "Arial Black", Arial, sans-serif';
-  g.fillText('LAST CALL', 256, 84);
-  g.font = '700 20px Arial, sans-serif';
-  g.fillText('L A G E R', 256, 112);
-  g.fillStyle = '#3a2a1a';
-  g.font = '600 14px Arial, sans-serif';
-  g.fillText('5.0% ALC/VOL', 64, 86);
-  g.fillText('12 FL OZ', 448, 86);
+  for (const x0 of [0, W]) {
+    g.save();
+    g.translate(x0, 0);
+    vodkaPanel(g, W, H);
+    g.restore();
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
+function vodkaPanel(g, W, H) {
+  g.fillStyle = '#f4f2ec';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#c0222a';
+  g.fillRect(0, 22, W, 14);
+  g.fillRect(0, H - 36, W, 14);
+  g.fillStyle = '#1d2c5a';
+  g.fillRect(0, 42, W, 4);
+  g.fillRect(0, H - 46, W, 4);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // Fit a line into the front of the label (the edges wrap out of view).
+  const line = (text, y, size, weight, color, family, maxW = 360) => {
+    g.font = `${weight} ${size}px ${family}`;
+    const w = g.measureText(text).width;
+    if (w > maxW) g.font = `${weight} ${Math.floor((size * maxW) / w)}px ${family}`;
+    g.fillStyle = color;
+    g.fillText(text, W / 2, y);
+  };
+  const serif = 'Georgia, "Times New Roman", serif', sans = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
+  line('LAST CALL', 104, 46, '700', '#1d2c5a', serif);
+  line('VODKA', 228, 150, '900', '#c0222a', sans, 380);
+  line('IMPORTED', 326, 40, '700', '#1d2c5a', serif);
+  line('40% ALC/VOL · 80 PROOF', 410, 40, '700', '#1d2c5a', sans);
+}
+const LIQ_H = 0.2; // full: the spirit fills the body up to the shoulder
