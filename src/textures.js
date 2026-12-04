@@ -1,5 +1,10 @@
-// Every texture is drawn into a canvas at load time: nothing to download.
+// Every texture is drawn into a canvas at load time. Roads, pavements and brick
+// walls are drawn on real photo-scanned surfaces (surfaces.js) when they loaded.
 import * as THREE from 'three';
+import { tilePhoto } from './surfaces.js';
+
+// Metres covered by one tile of each surface photo.
+export const ASPHALT_M = 3, PAVEMENT_M = 1.8, BRICK_M = 1, OLDBRICK_M = 2;
 
 let ANISO = 8;
 export function setAnisotropy(a) {
@@ -74,18 +79,43 @@ function asphaltBase(g, w, h, r, base = '#313235', n = 26000) {
   }
 }
 
+// Large, soft variation over a tiled photo (patches, oil, sun-bleached spots), so
+// the 3 m asphalt tile doesn't read as a grid.
+function wear(g, w, h, r, n = 9) {
+  for (let i = 0; i < n; i++) {
+    const x = r() * w, y = r() * h, rad = w * (0.08 + r() * 0.22);
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    const light = r() < 0.4;
+    gr.addColorStop(0, light ? `rgba(160,158,150,${0.05 + r() * 0.07})` : `rgba(0,0,0,${0.06 + r() * 0.1})`);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+}
+// The asphalt photo over the whole canvas (w x h metres), or the drawn asphalt.
+function asphaltPhoto(g, W, H, wm, hm, r, base, n) {
+  if (tilePhoto(g, 'asphalt', 'col', 0, 0, W, H, (ASPHALT_M * W) / wm, (ASPHALT_M * H) / hm)) {
+    wear(g, W, H, r);
+    return true;
+  }
+  asphaltBase(g, W, H, r, base, n);
+  return false;
+}
+
 // City road segment: 14 m across (u) by 12 m along (v).
 export function road() {
-  const W = 512, H = 512;
+  const W = 1024, H = 1024;
   const { c, g } = make(W, H);
   const r = rng(11);
-  asphaltBase(g, W, H, r);
+  const real = asphaltPhoto(g, W, H, 14, 12, r);
   const pxm = W / 14, pym = H / 12;
   for (const lc of [1.75, 5.25, 8.75, 12.25])
     for (const o of [-0.85, 0.85]) {
       g.fillStyle = 'rgba(0,0,0,0.13)';
       g.fillRect((lc + o - 0.35) * pxm, 0, 0.7 * pxm, H);
     }
+  // Paint on a real road is worn, so the asphalt shows through a little.
+  g.globalAlpha = real ? 0.86 : 1;
   const line = (x0m, wm, color, dash) => {
     g.fillStyle = color;
     g.fillRect(x0m * pxm, 0, wm * pxm, dash ? 3 * pym : H);
@@ -96,16 +126,18 @@ export function road() {
   line(7 + 0.15, 0.12, '#d8ad34');
   line(3.44, 0.12, '#d6d6cf', true);
   line(10.44, 0.12, '#d6d6cf', true);
-  speckle(g, W, H, 9000, 35, 70, r, 0.55);
+  g.globalAlpha = 1;
+  if (!real) speckle(g, W, H, 9000, 35, 70, r, 0.55);
   return toTex(c);
 }
 
 export function intersection() {
-  const W = 512;
+  const W = 1024;
   const { c, g } = make(W, W);
   const r = rng(12);
-  asphaltBase(g, W, W, r);
+  const real = asphaltPhoto(g, W, W, 14, 14, r);
   const p = W / 14;
+  g.globalAlpha = real ? 0.88 : 1;
   g.fillStyle = '#d2d2cb';
   for (let m = 2.9; m < 11.1; m += 0.9) {
     g.fillRect(m * p, 0.3 * p, 0.45 * p, 2.4 * p);
@@ -113,7 +145,8 @@ export function intersection() {
     g.fillRect(0.3 * p, m * p, 2.4 * p, 0.45 * p);
     g.fillRect(W - 2.7 * p, m * p, 2.4 * p, 0.45 * p);
   }
-  speckle(g, W, W, 9000, 35, 70, r, 0.55);
+  g.globalAlpha = 1;
+  if (!real) speckle(g, W, W, 9000, 35, 70, r, 0.55);
   return toTex(c);
 }
 
@@ -294,11 +327,12 @@ export function checker() {
 
 // 27 m x 27 m of parking with two rows of stalls.
 export function parking() {
-  const W = 512;
+  const W = 1024;
   const { c, g } = make(W, W);
   const r = rng(20);
-  asphaltBase(g, W, W, r, '#37383b', 16000);
+  const real = asphaltPhoto(g, W, W, 27, 27, r, '#37383b', 16000);
   const p = W / 27;
+  if (real) g.globalAlpha = 0.86;
   g.fillStyle = '#cfcfc8';
   for (let x = 0; x < 27; x += 2.7) {
     g.fillRect(x * p, 0, 0.12 * p, 5.5 * p);
@@ -388,6 +422,97 @@ export function facade(variant, seed) {
     for (let j = 0; j <= n; j++) g.fillRect(0, j * cell, S, 3);
   }
   return { map: toTex(a.c), emissive: toTex(b.c) };
+}
+
+// Real brick walls: 4 bays x 4 floors (14 m x 14 m) per tile, drawn on the brick
+// photos at 73 px a metre, with stone surrounds, sills and lintels, white frames
+// and glass. Colour, normal (flat where it isn't brick) and roughness (glass is
+// near mirror-smooth, so it shows the sky) line up pixel for pixel; lit windows go
+// in the emissive map. Variant 1 is red brick with sash windows, variant 2 old
+// brick with ribbon windows (a converted warehouse). Null if the photos didn't load.
+export const BRICK_TILE = 14, BRICK_BAYS = 4;
+export function brickFacade(variant, seed, S = 1024) {
+  const name = variant === 1 ? 'brick' : 'oldbrick';
+  const tileM = variant === 1 ? BRICK_M : OLDBRICK_M;
+  const col = make(S, S), nor = make(S, S), rough = make(S, S / 2), em = make(S / 4, S / 4);
+  const px = (S / BRICK_TILE) * tileM;
+  if (!tilePhoto(col.g, name, 'col', 0, 0, S, S, px, px)) return null;
+  tilePhoto(nor.g, name, 'nor', 0, 0, S, S, px, px);
+  tilePhoto(rough.g, name, 'rough', 0, 0, S, S / 2, px, px / 2);
+  const r = rng(seed), n = BRICK_BAYS, cell = S / n;
+  em.g.fillStyle = '#000';
+  em.g.fillRect(0, 0, S / 4, S / 4);
+  // One rectangle in all three maps: colour, roughness (0-1) and a flat normal.
+  const rect = (x, y, w, h, color, ro) => {
+    col.g.fillStyle = color;
+    col.g.fillRect(x, y, w, h);
+    nor.g.fillStyle = '#8080ff';
+    nor.g.fillRect(x, y, w, h);
+    const v = Math.round(ro * 255);
+    rough.g.fillStyle = `rgb(${v},${v},${v})`;
+    rough.g.fillRect(x, y / 2, w, h / 2);
+  };
+  // A stone ledge with a bevel: lit from above in the normal map.
+  const ledge = (x, y, w, h, color) => {
+    rect(x, y, w, h, color, 0.75);
+    nor.g.fillStyle = '#80b0e8';
+    nor.g.fillRect(x, y, w, h * 0.35);
+    nor.g.fillStyle = '#8050e8';
+    nor.g.fillRect(x, y + h * 0.7, w, h * 0.3);
+  };
+  const glass = (x, y, w, h, warm) => {
+    const gr = col.g.createLinearGradient(0, y, 0, y + h);
+    gr.addColorStop(0, '#26303a');
+    gr.addColorStop(1, '#10151b');
+    rect(x, y, w, h, '#1b222a', 0.16);
+    col.g.fillStyle = gr;
+    col.g.fillRect(x, y, w, h);
+    // Curtains or blinds in some, half drawn.
+    if (r() < 0.3) {
+      const ch = h * (0.15 + r() * 0.35);
+      rect(x, y, w, ch, r() < 0.5 ? `hsl(${30 + r() * 30},${20 + r() * 25}%,${55 + r() * 25}%)` : `hsl(${r() * 360},25%,${30 + r() * 20}%)`, 0.9);
+    }
+    if (r() < 0.32) {
+      em.g.fillStyle = warm[Math.floor(r() * warm.length)];
+      em.g.globalAlpha = 0.55 + r() * 0.45;
+      em.g.fillRect(x / 4, y / 4, w / 4, h / 4);
+      em.g.globalAlpha = 1;
+    }
+  };
+  const warm = ['#ffc27a', '#f5c890', '#ffb060', '#f0dcb0'];
+  const k = cell / 64; // the old drawn facade's units
+  if (variant === 1) {
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) {
+        const x = i * cell + 18 * k, y = j * cell + 14 * k, w = cell - 36 * k, h = cell - 26 * k;
+        const s = 3.5 * k; // stone surround
+        rect(x - s, y - s, w + 2 * s, h + 2 * s, '#c9bfae', 0.7);
+        ledge(x - s * 2, y - s * 3.2, w + s * 4, s * 2.2, '#d4cbbb'); // lintel
+        ledge(x - s * 1.6, y + h + s * 0.6, w + s * 3.2, s * 1.8, '#d9d1c2'); // sill
+        glass(x, y, w, h, warm);
+        // Sash frame: outline, a meeting rail and a centre bar.
+        const f = 1.6 * k;
+        const frame = (fx, fy, fw, fh) => rect(fx, fy, fw, fh, '#ece8e0', 0.45);
+        frame(x, y, w, f);
+        frame(x, y + h - f, w, f);
+        frame(x, y, f, h);
+        frame(x + w - f, y, f, h);
+        frame(x, y + h * 0.5 - f / 2, w, f);
+        frame(x + w / 2 - f / 2, y, f, h);
+      }
+  } else {
+    for (let j = 0; j < n; j++) {
+      const y = j * cell + cell * 0.3, h = cell * 0.45;
+      ledge(0, y - 5 * k, S, 4.5 * k, '#b8b2a6'); // concrete lintel band
+      ledge(0, y + h, S, 3.5 * k, '#c2bcb0'); // sill
+      for (let i = 0; i < n * 2; i++) glass(i * (cell / 2), y, cell / 2, h, warm);
+      for (let i = 0; i <= n * 2; i++) rect(i * (cell / 2) - 2 * k, y, 4 * k, h, '#3a3f45', 0.4); // steel mullions
+    }
+  }
+  const map = toTex(col.c);
+  const normalMap = toTex(nor.c, { srgb: false });
+  const roughnessMap = toTex(rough.c, { srgb: false });
+  return { map, normalMap, roughnessMap, emissive: toTex(em.c) };
 }
 
 export function neonSign(text, color) {

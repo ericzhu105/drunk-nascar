@@ -5,6 +5,7 @@
 // first person.
 // Local frame: +z forward, +x the car's left, +y up; wheels rest on y = 0.
 import * as THREE from 'three';
+import { addKids } from './kids.js';
 import * as TX from './textures.js';
 import { bodyParts, bodySpec } from './carBody.js';
 
@@ -182,7 +183,7 @@ export function mountHeadlights(car, spots) {
 
 // kind: a body type from carBody.js ('sedan', 'hatch', 'suv', 'pickup', 'taxi',
 // 'police') or 'stock' for the race cars.
-export function buildCar({ kind = 'stock', color = 0xc81d25, accent = '#ffd200', number = 13, sponsor = 'LAST CALL', player = false } = {}) {
+export function buildCar({ kind = 'stock', color = 0xc81d25, accent = '#ffd200', number = 13, sponsor = 'LAST CALL', player = false, kids = false } = {}) {
   const stock = kind === 'stock';
   const P = sharedParts();
   const B = bodyParts(kind), S = B.spec;
@@ -201,13 +202,13 @@ export function buildCar({ kind = 'stock', color = 0xc81d25, accent = '#ffd200',
   });
   const exterior = new THREE.Group();
   body.add(exterior);
-  add(exterior, B.shell, paint);
-  add(exterior, B.dark, P.darkMat, 0, 0, 0, false);
-  add(exterior, B.grille, P.grilleMat, 0, 0, 0, false);
-  add(exterior, B.plates, P.plateMat, 0, 0, 0, false);
+  const shellMesh = add(exterior, B.shell, paint);
+  const darkMesh = add(exterior, B.dark, P.darkMat, 0, 0, 0, false);
+  const grilleMesh = add(exterior, B.grille, P.grilleMat, 0, 0, 0, false);
+  const plateMesh = add(exterior, B.plates, P.plateMat, 0, 0, 0, false);
   const tailMat = new THREE.MeshStandardMaterial({ color: 0x3a0000, emissive: 0xff1a12, emissiveIntensity: 0.35, roughness: 0.25 });
-  add(body, B.heads, P.headMat, 0, 0, 0, false);
-  add(exterior, B.tails, tailMat, 0, 0, 0, false);
+  const headMesh = add(body, B.heads, P.headMat, 0, 0, 0, false);
+  const tailMesh = add(exterior, B.tails, tailMat, 0, 0, 0, false);
 
   // Race car extras: splitter, spoiler, door and roof numbers.
   if (stock) {
@@ -283,9 +284,16 @@ export function buildCar({ kind = 'stock', color = 0xc81d25, accent = '#ffd200',
   beam.renderOrder = 2;
   root.add(beam);
 
-  const car = { root, body, exterior, wheels, paint, tailMat, headMat: P.headMat, siren, beam, spec: S, parts: B, cockpit: null, steeringWheel: null };
+  // The bodywork that dents in a crash (crashFx.js); the lights and grille go with it.
+  const dentable = [shellMesh, darkMesh, grilleMesh, plateMesh, headMesh, tailMesh];
+  const car = { root, body, exterior, shellMesh, darkMesh, dentable, wheels, paint, tailMat, headMat: P.headMat, siren, beam, spec: S, parts: B, cockpit: null, steeringWheel: null };
 
   if (player) buildCockpit(car, paint, stock);
+  if (kids) {
+    addKids(car, { driver: player });
+    // Real windows and a lined cabin replace the cockpit's own pillars and panels.
+    if (car.cockpitFrame) for (const m of car.cockpitFrame) m.visible = false;
+  }
   return car;
 }
 
@@ -294,7 +302,7 @@ function buildCockpit(car, paint, cage = true) {
   const c = new THREE.Group();
   c.visible = false;
   car.body.add(c);
-  add(c, car.parts.shell, paint, 0, 0, 0, false); // the shell's inside faces cull, so only the hood shows
+  const frame = [add(c, car.parts.shell, paint, 0, 0, 0, false)]; // the shell's inside faces cull, so only the hood shows
   const dark = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.95 });
   const carbon = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0.3 });
   add(c, new THREE.BoxGeometry(1.74, 0.05, 2.6), dark, 0, 0.32, -0.1, false); // floor
@@ -302,18 +310,19 @@ function buildCockpit(car, paint, cage = true) {
   dash.rotation.x = 0.12;
   add(c, new THREE.BoxGeometry(1.74, 0.03, 0.12), carbon, 0, 1.0, 1.07, false); // cowl lip
   for (const sx of [-1, 1]) {
-    add(c, new THREE.BoxGeometry(0.08, 0.74, 2.4), dark, sx * 0.86, 0.68, -0.05, false); // door panels
+    frame.push(add(c, new THREE.BoxGeometry(0.08, 0.74, 2.4), dark, sx * 0.86, 0.68, -0.05, false)); // door panels
     const pil = add(c, new THREE.BoxGeometry(0.07, 0.84, 0.08), carbon, sx * 0.75, 1.22, 0.69, false); // A-pillars
     pil.rotation.x = -1.07;
-    add(c, new THREE.BoxGeometry(0.07, 0.42, 0.07), carbon, sx * 0.8, 1.22, -0.45, false); // B-pillars
+    frame.push(pil, add(c, new THREE.BoxGeometry(0.07, 0.42, 0.07), carbon, sx * 0.8, 1.22, -0.45, false)); // B-pillars
     if (cage) add(c, new THREE.BoxGeometry(0.04, 0.04, 1.1), P.cageMat, sx * 0.7, 1.4, -0.1, false); // cage rails
   }
-  add(c, new THREE.BoxGeometry(1.56, 0.04, 1.3), dark, 0, 1.44, -0.25, false); // roof liner
+  frame.push(add(c, new THREE.BoxGeometry(1.56, 0.04, 1.3), dark, 0, 1.44, -0.25, false)); // roof liner
+  car.cockpitFrame = frame;
   if (cage) {
     const cross = add(c, new THREE.CylinderGeometry(0.022, 0.022, 1.4, 8), P.cageMat, 0, 1.38, 0.3, false);
     cross.rotation.z = Math.PI / 2;
   }
-  add(c, new THREE.BoxGeometry(0.22, 0.06, 0.03), carbon, -0.05, 1.35, 0.4, false); // mirror
+  car.mirror = add(c, new THREE.BoxGeometry(0.22, 0.06, 0.03), carbon, -0.05, 1.35, 0.4, false); // mirror
 
   // Digital dash in front of the driver, redrawn by the game.
   const dc = document.createElement('canvas');
@@ -379,8 +388,13 @@ export function drawDash(car, rpm, mph, gear) {
 
 export const EYE = new THREE.Vector3(0.38, 1.24, -0.1);
 
+// The school-run car keeps its body on in first person (its windows are real and its
+// cabin is lined); only the front row hides, since you are the driver.
 export function setCockpitView(car, on) {
   if (!car.cockpit) return;
   car.cockpit.visible = on;
-  car.exterior.visible = !on;
+  if (car.kids) {
+    car.exterior.visible = true;
+    car.kids.front.visible = !on;
+  } else car.exterior.visible = !on;
 }

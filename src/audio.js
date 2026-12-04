@@ -152,7 +152,9 @@ export class Audio {
     this.wind.gain.setTargetAtTime(Math.min(0.3, car.speed * car.speed * 0.00007), t, 0.1);
     const sq = car.slip > 0.13 ? Math.min(0.22, (car.slip - 0.13) * 1.2) * Math.min(1, car.speed / 8) : 0;
     this.tyre.gain.setTargetAtTime(sq, t, 0.05);
-    this.muffle.frequency.setTargetAtTime(18000 - 16500 * smooth(0.03, 0.25, bac), t, 0.3);
+    // Drink muffles everything; so, for a few seconds, does getting shot (ring()).
+    const deaf = this.deafAmt ? this.deafAmt * Math.exp(-(t - this.deafT0) / 1.6) : 0;
+    this.muffle.frequency.setTargetAtTime((18000 - 16500 * smooth(0.03, 0.25, bac)) * (1 - 0.88 * Math.min(1, deaf)), t, deaf > 0.05 ? 0.05 : 0.3);
   }
   silenceCar() {
     if (!this.ctx) return;
@@ -178,6 +180,124 @@ export class Audio {
     src.connect(f).connect(g).connect(this.master);
     src.start(t, Math.random());
     src.stop(t + 1.2);
+  }
+  // A pistol shot: a sharp crack of noise, a low thump, and a slap back off the
+  // buildings. Farther away is quieter and duller.
+  gunshot(vol = 1, dist = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const v = (Math.min(1, vol) * 0.95) / (1 + dist / 22);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = Math.max(1100, 9000 - dist * 120);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(v * 0.25, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22 + dist * 0.004);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random() * 1.5);
+    src.stop(t + 0.6);
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(160, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(v * 0.9, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(og).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.2);
+    const echo = ctx.createDelay(0.5);
+    echo.delayTime.value = 0.08 + Math.random() * 0.07;
+    const eg = ctx.createGain();
+    eg.gain.value = 0.3;
+    g.connect(echo).connect(eg).connect(this.master);
+  }
+  // Your round connected: a short dry tick, brighter when it put them down.
+  hitmark(kill = false) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(kill ? 1500 : 1150, t);
+    o.frequency.exponentialRampToValueAtTime(kill ? 900 : 700, t + 0.05);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(kill ? 0.12 : 0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.07);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + 0.08);
+  }
+  // A round passing close: a sharp supersonic crack and a short tearing whizz.
+  snap() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 2500;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.75, t);
+    g.gain.exponentialRampToValueAtTime(0.04, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random());
+    src.stop(t + 0.12);
+  }
+  // A spent case on the road.
+  casing() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    for (const [fr, v] of [[5200 + Math.random() * 900, 0.03], [7900 + Math.random() * 900, 0.018]]) {
+      const o = ctx.createOscillator();
+      o.frequency.value = fr;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.0003, t + 0.09);
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + 0.1);
+    }
+  }
+  // Shot: your ears ring and the world goes dull for a few seconds.
+  ring(amount = 1) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.deafAmt = Math.min(1.2, (this.deafAmt ? this.deafAmt * Math.exp(-(t - this.deafT0) / 1.6) : 0) + amount);
+    this.deafT0 = t;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 3700 + Math.random() * 400;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.035 * amount, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+    o.connect(g).connect(ctx.destination); // in your head: not muffled
+    o.start(t);
+    o.stop(t + 3.3);
+  }
+  // Magazine out, magazine in, slide.
+  reload() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    for (const [at, fr, v] of [[0.05, 2400, 0.25], [0.85, 1800, 0.35], [1.25, 3200, 0.3]]) {
+      const t = t0 + at;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = fr;
+      f.Q.value = 2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      src.connect(f).connect(g).connect(this.master);
+      src.start(t, Math.random());
+      src.stop(t + 0.1);
+    }
   }
   clink() {
     if (!this.ctx) return;

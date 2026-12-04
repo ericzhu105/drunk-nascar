@@ -7,6 +7,7 @@ import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildWorld } from './world.js';
 import { setAnisotropy } from './textures.js';
+import { loadSurfaces } from './surfaces.js';
 import { DrunkShader } from './drunk.js';
 import { CameraRig } from './cameraRig.js';
 import { Hud } from './hud.js';
@@ -14,6 +15,8 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Game } from './game.js';
 import { DrinkView } from './drinkView.js';
+import { tod } from './timeOfDay.js';
+import { cleanName } from './board.js';
 
 const params = new URLSearchParams(location.search);
 const quality = localStorage.getItem('dn-quality') || (params.get('q') === 'low' ? 'low' : 'high');
@@ -34,6 +37,10 @@ setAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 6000);
 performance.mark('dn-start');
+// The real asphalt, pavement and brick photos (about 3 MB) first: the city is
+// painted on them.
+await loadSurfaces(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+performance.mark('dn-surfaces');
 const world = buildWorld(scene, renderer, { shadows: high });
 performance.mark('dn-world');
 
@@ -54,6 +61,8 @@ afterPass.enabled = false;
 composer.addPass(afterPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(w0 / 2, h0 / 2), 0.42, 0.4, 0.95);
 bloom.enabled = high;
+tod(bloom, 'strength', 0.42, 0.14); // morning daylight is all over the threshold
+tod(bloom, 'threshold', 0.95, 1.6);
 composer.addPass(bloom);
 const drunkPass = new ShaderPass(DrunkShader);
 composer.addPass(drunkPass);
@@ -78,6 +87,8 @@ const screens = ['menu', 'choice', 'end', 'pause'];
 const ui = {
   hideAll() {
     for (const s of screens) $(s).classList.add('hidden');
+    $('lb-menu').classList.add('hidden');
+    $('controls').classList.add('hidden');
   },
   showChoice(d) {
     ui.hideAll();
@@ -100,19 +111,22 @@ const ui = {
     $('end-sub').textContent = d.sub;
     $('end-stats').innerHTML = d.stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
     $('end-fact').textContent = d.fact;
-    const raceEnd = d.kind === 'ride' || d.kind === 'dnf';
-    $('end-drive').className = raceEnd ? 'btn alt' : 'btn';
-    $('end-race').className = raceEnd ? 'btn' : 'btn alt';
-    $('end-race').textContent = raceEnd ? 'Race again' : 'Race night';
+    $('name-entry').classList.add('hidden');
+    const school = d.from === 'sim';
+    e.querySelector('.card').classList.toggle('wide', school);
+    $('end-lb').classList.toggle('hidden', !school);
     e.classList.remove('hidden');
     game.hud.show(false);
     lastEnd = d;
+    if (school) endBoard(d);
   },
   showPause(on) {
     $('pause').classList.toggle('hidden', !on);
   },
   setMuted(m) {
-    $('mute').textContent = m ? 'Sound: off' : 'Sound: on';
+    const b = $('mute');
+    b.querySelector('b').textContent = m ? 'Off' : 'On';
+    b.classList.toggle('off', m);
   },
   showCine({ title, sub, tone, from, to }) {
     const c = $('cine');
@@ -135,6 +149,60 @@ const ui = {
 };
 let lastEnd = null;
 
+// ------------------------------------------------------------------ leaderboard
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function drawBoard(el, top, { me = null, note = '' } = {}) {
+  const b = game.board;
+  let html = '<h3>Leaderboard<small>School run · top 10</small></h3>';
+  if (!top) html += `<div class="empty">${esc(b.down || 'Loading…')}</div>`;
+  else if (!top.length) html += '<div class="empty">No one yet. Get the kids to school and the first name is yours.</div>';
+  else html += '<ol>' + top.map((r, i) => `<li class="${me && r.id === me ? 'me' : ''}"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(r.name)}</span><b>${r.score.toLocaleString()}</b></li>`).join('') + '</ol>';
+  if (note) html += `<div class="note2">${esc(note)}</div>`;
+  el.innerHTML = html;
+}
+async function endBoard(d) {
+  const el = $('end-lb'), b = game.board;
+  drawBoard(el, null);
+  const top = await b.fetchTop();
+  if (lastEnd !== d) return;
+  if (!d.run) return drawBoard(el, top, { note: 'Only drop-offs make the board.' });
+  const score = d.run.score;
+  if (!top) return drawBoard(el, top);
+  if (!b.qualifies(score)) {
+    const need = top[top.length - 1].score;
+    return drawBoard(el, top, { note: `${score.toLocaleString()} points. The board starts at ${(need + 1).toLocaleString()}.` });
+  }
+  if (!b.canSubmit) return drawBoard(el, top, { note: 'This run could not be checked by the server, so it cannot go on the board.' });
+  drawBoard(el, top, { note: `${score.toLocaleString()} points makes the top 10.` });
+  $('name-entry').classList.remove('hidden');
+  $('name-err').textContent = '';
+  const input = $('name-input');
+  input.value = b.lastName;
+  setTimeout(() => input.focus(), 50);
+  $('name-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const name = cleanName(input.value);
+    if (name.length < 2) return ($('name-err').textContent = 'At least 2 characters.');
+    $('name-go').disabled = true;
+    $('name-err').textContent = '';
+    try {
+      const out = await b.submit(name, d.run);
+      $('name-entry').classList.add('hidden');
+      drawBoard(el, out.board, { me: out.id, note: out.rank ? `You're #${out.rank} with ${out.score.toLocaleString()} points.` : `Scored ${out.score.toLocaleString()} points.` });
+    } catch (err) {
+      $('name-err').textContent = err.message;
+    } finally {
+      $('name-go').disabled = false;
+    }
+  };
+}
+async function menuBoard() {
+  const el = $('lb-menu');
+  el.classList.remove('hidden');
+  drawBoard(el, game.board.top);
+  drawBoard(el, await game.board.fetchTop());
+}
+
 const hud = new Hud();
 const audio = new Audio();
 const input = new Input();
@@ -142,35 +210,73 @@ input.attach(renderer.domElement);
 const rig = new CameraRig(camera);
 game = new Game({ scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui });
 
-$('play-race').onclick = () => game.startRace();
 $('play-sim').onclick = () => game.startSim();
 $('ch-ride').onclick = () => game.end('ride');
 $('ch-drive').onclick = () => game.startDrive({ from: 'stadium', bac: game.drunk.target });
-$('end-race').onclick = () => game.startRace();
 $('end-drive').onclick = () => game.startSim();
 $('end-menu').onclick = toMenu;
 $('pause-resume').onclick = () => game.togglePause();
 $('pause-restart').onclick = () => {
   game.togglePause();
-  game.driveFrom === 'sim' && game.mode !== 'race' && game.mode !== 'countdown' ? game.startSim() : game.startRace();
+  game.startSim();
 };
 $('pause-menu').onclick = () => {
   game.togglePause();
   toMenu();
 };
+menuBoard();
 $('mute').onclick = () => {
   audio.setMuted(!audio.muted);
   ui.setMuted(audio.muted);
 };
 const qBtn = $('quality');
-qBtn.textContent = `Graphics: ${high ? 'High' : 'Low'}`;
+qBtn.querySelector('b').textContent = high ? 'High' : 'Low';
 qBtn.onclick = () => {
   localStorage.setItem('dn-quality', high ? 'low' : 'high');
   location.reload();
 };
+// ------------------------------------------------------------------ title screen
+// Hover or the arrow keys pick an item (the amber bar) and show its line underneath;
+// Enter plays it. Controls open in a sheet over the menu.
+const items = [...document.querySelectorAll('#menu .mi')];
+const pick = (b) => {
+  for (const x of items) x.classList.toggle('on', x === b);
+  $('m-desc').textContent = b.dataset.desc;
+};
+for (const b of items) {
+  b.addEventListener('mouseenter', () => pick(b));
+  b.addEventListener('focus', () => pick(b));
+}
+pick(items[0]);
+const controlsOpen = () => !$('controls').classList.contains('hidden');
+function showControls(on) {
+  $('controls').classList.toggle('hidden', !on);
+  if (on) $('controls-close').focus();
+  else $('show-controls').focus();
+}
+$('show-controls').onclick = () => showControls(true);
+$('controls-close').onclick = () => showControls(false);
+$('controls').addEventListener('click', (e) => e.target === $('controls') && showControls(false));
+window.addEventListener('keydown', (e) => {
+  if ($('menu').classList.contains('hidden')) return;
+  if (controlsOpen()) {
+    if (e.key === 'Escape') showControls(false);
+    return;
+  }
+  const i = items.findIndex((x) => x.classList.contains('on'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  } else if (e.key === 'Enter' && !items.includes(document.activeElement)) {
+    e.preventDefault();
+    items[Math.max(0, i)].click();
+  }
+});
+
 function toMenu() {
   ui.hideAll();
   $('menu').classList.remove('hidden');
+  menuBoard();
   game.startAttract();
   audio.silenceCar();
 }
@@ -182,6 +288,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   game.update(dt);
+  game.beforeRender(renderer);
   composer.render(dt);
   frames++;
   fpsT += dt;
@@ -256,6 +363,7 @@ performance.mark('dn-precompile');
 });
 if (import.meta.env.DEV) {
   window.__game = game;
+  window.__people = () => import('./realPeople.js');
   window.__renderer = renderer;
   // Step the simulation without waiting for animation frames (for automated checks).
   window.__tick = (frames, dt = 1 / 60) => {

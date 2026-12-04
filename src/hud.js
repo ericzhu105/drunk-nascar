@@ -1,4 +1,4 @@
-// DOM overlay: speedo, BAC meter, damage, race tower, objective, messages, minimap.
+// DOM overlay: speedo, BAC meter, car health, race tower, objective, messages, minimap.
 import { CITY, OVAL, ACCESS, PARKING, PARKS, MPH, roadCenters } from './config.js';
 import * as T from './track.js';
 
@@ -8,7 +8,7 @@ const X0 = -330, Z0 = -320, X1 = 330, Z1 = 660, S = 1.25; // minimap base: px pe
 export class Hud {
   constructor() {
     this.el = {};
-    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'damage-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-bottle-fill', 'sim-bottle-pct', 'sim-drink', 'sim-score', 'sim-lv', 'sim-lvfill', 'lvup', 'swig-pop', 'bac-panel', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo'])
+    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'car-panel', 'health-state', 'health-value', 'health-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-bottle-fill', 'sim-bottle-pct', 'sim-drink', 'sim-score', 'sim-lv', 'sim-lvfill', 'lvup', 'swig-pop', 'bac-panel', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo', 'kid-line'])
       this.el[id] = $(id);
     this.mm = this.el.minimap.getContext('2d');
     this.base = this.drawBase();
@@ -41,6 +41,20 @@ export class Hud {
     this.el['sim-drink'].textContent = Math.max(0, Math.ceil(next)) + 's';
     this.el['sim-drink'].classList.toggle('soon', next < 1.5);
   }
+  // What the kids say: a subtitle near the bottom, name in their colour, then it
+  // fades. An empty line clears it.
+  kidLine(who, text, color) {
+    const e = this.el['kid-line'];
+    clearTimeout(this.kidT);
+    if (!text) { e.classList.remove('show'); return; }
+    e.innerHTML = '';
+    const b = document.createElement('b');
+    b.textContent = who.toUpperCase();
+    b.style.color = color;
+    e.append(b, document.createTextNode(text));
+    e.classList.add('show');
+    this.kidT = setTimeout(() => e.classList.remove('show'), 3600);
+  }
   // Small and out of the way: a line under the top-left panel, then it fades.
   levelUp(level) {
     const e = this.el.lvup;
@@ -72,8 +86,13 @@ export class Hud {
     e.classList.remove('hidden');
     e.classList.toggle('below', !this.el.objective.classList.contains('hidden'));
     e.classList.toggle('watch', st.mode === 'watch');
-    e.classList.toggle('pursuit', st.mode === 'pursuit');
-    if (st.mode === 'watch') {
+    e.classList.toggle('pursuit', st.mode === 'pursuit' || st.mode === 'fight');
+    if (st.mode === 'fight') {
+      this.el['police-title'].textContent = st.threat ? 'SHOOTOUT' : 'STANDOFF';
+      const up = `${st.up} officer${st.up === 1 ? '' : 's'} on you`;
+      this.el['police-sub'].textContent = (st.down ? `${up} · ${st.down} down` : up) + (st.door ? ' · F to get in' : st.threat ? ' · Get to your door (F) to drive' : ' · G to drop the gun');
+      this.el['police-fill'].style.width = '0%';
+    } else if (st.mode === 'watch') {
       this.el['police-title'].textContent = 'COP NEARBY';
       this.el['police-sub'].textContent = st.sus > 0.05 ? 'You are being watched' : 'Drive normal';
       this.el['police-fill'].style.width = Math.min(100, st.sus * 100) + '%';
@@ -83,7 +102,7 @@ export class Hud {
       this.el['police-sub'].textContent = st.lost > 0.6
         ? `${units} · Lost sight of you ${Math.floor(st.lost)}s`
         : st.evading ? `${units} · Evading. Stopping now is an arrest.` : `${units} · Stop the car to pull over`;
-      this.el['police-fill'].style.width = st.lost > 0.6 ? Math.min(100, (st.lost / 14) * 100) + '%' : Math.min(100, (st.pull / 2.2) * 100) + '%';
+      this.el['police-fill'].style.width = st.lost > 0.6 ? Math.min(100, (st.lost / 14) * 100) + '%' : Math.min(100, (st.pull / 3) * 100) + '%';
     }
   }
   setObjective(text) {
@@ -127,7 +146,36 @@ export class Hud {
     this.el['bac-fill'].style.height = Math.min(100, (b / 0.3) * 100) + '%';
     this.el['bac-fill'].className = b >= 0.08 ? 'over' : b >= 0.05 ? 'warn' : '';
     this.el['bac-note'].textContent = drunk.label;
-    this.el['damage-fill'].style.width = Math.min(100, car.damage) + '%';
+    // Car health: 100 minus the damage, in its own card. The card shakes red when the
+    // number drops, shows a green arrow while it creeps back, and pulses when it's
+    // critical.
+    const hpRaw = Math.max(0, 100 - (car.damage || 0)), hp = Math.ceil(hpRaw);
+    const panel = this.el['car-panel'];
+    if (!this.hpBound) {
+      this.hpBound = true;
+      panel.addEventListener('animationend', (e) => e.animationName === 'hpHit' && panel.classList.remove('hit'));
+    }
+    if (car !== this.hpCar) this.hp = undefined;
+    if (this.hpRaw !== undefined) {
+      if (hpRaw < this.hpRaw - 0.5) {
+        panel.classList.remove('hit');
+        void panel.offsetWidth; // restart the animation
+        panel.classList.add('hit');
+        this.healT = 0;
+      } else if (hpRaw > this.hpRaw + 1e-4) this.healT = 0.6;
+    }
+    this.healT = Math.max(0, (this.healT || 0) - dt);
+    panel.classList.toggle('healing', this.healT > 0 && hp < 100);
+    this.hpRaw = hpRaw;
+    if (hp !== this.hp) {
+      this.hp = hp;
+      this.el['health-value'].textContent = hp + '%';
+      this.el['health-fill'].style.width = hpRaw + '%';
+      const state = hp >= 85 ? ['Good', ''] : hp >= 60 ? ['Dented', 'ok2'] : hp >= 40 ? ['Damaged', 'warn'] : hp >= 20 ? ['Smoking', 'smoke'] : ['Critical', 'bad'];
+      this.el['health-state'].textContent = state[0];
+      for (const c of ['ok2', 'warn', 'smoke', 'bad']) panel.classList.toggle(c, c === state[1]);
+    }
+    this.hpCar = car;
     this.el['cam-label'].textContent = { chase: 'Chase cam', cockpit: 'Cockpit', far: 'Far chase' }[cam];
   }
 

@@ -1,7 +1,12 @@
-// Game flow: menu -> race night on the oval (one shot per lap) -> choose how to
-// get home -> drive through the city, or crash, or call a ride.
+// Game flow. The school run: drive Mia and Leo from home to Maple Street
+// Preschool with a bottle of vodka, a shot every few seconds; drop-offs go on the
+// leaderboard. Race night: laps on the oval, one shot per lap, then choose how to
+// get home: drive through the city, or crash, or call a ride.
 import * as THREE from 'three';
-import { OVAL, RACE, HOME, BAR_START, MPH } from './config.js';
+import { OVAL, RACE, HOME, HOME_START, SCHOOL, MPH } from './config.js';
+import { RUN, bacAt, stepPoints, levelAt, inDropoff, toDm, stepMid, swigGap } from './rules.js';
+import { KidTalk } from './kidTalk.js';
+import { Board } from './board.js';
 import * as T from './track.js';
 import { Car, collideCars } from './vehicle.js';
 import { buildCar, drawDash, mountHeadlights, EYE, setCockpitView } from './carModel.js';
@@ -11,6 +16,9 @@ import { Drunk, Impairment, visuals } from './drunk.js';
 import { onRoad } from './worldQuery.js';
 import { fmt, mmss } from './hud.js';
 import { City, SPEED_LIMIT } from './city.js';
+import { Intro } from './intro.js';
+import { CrashFx, dent } from './crashFx.js';
+import { Shootout } from './shootout.js';
 
 const STEP = 1 / 240;
 const TMP = { up: new THREE.Vector3(0, 1, 0), n: new THREE.Vector3(), q1: new THREE.Quaternion(), q2: new THREE.Quaternion(), v: new THREE.Vector3() };
@@ -31,17 +39,25 @@ const LIVERIES = [
   { color: 0x23262b, accent: '#ff7a00', number: 86, sponsor: 'SHOTGUN SODA' },
 ];
 const hex = (c) => '#' + c.toString(16).padStart(6, '0');
-// Drunk drive: a shot of vodka every SWIG_GAP seconds, each worth SWIG_BAC. The
-// first one, and every SIP_CINE-th after it, stops you for the full drinking
-// cutscene; the rest you take while you drive. From 0.040 that blacks you out
-// (0.30) in a little over two minutes.
-const SWIG_GAP = 5, SWIG_BAC = 0.01, SIP_CINE = 4;
-// Points tick up while you're moving, faster the drunker you are (x1 sober, about
-// x4 at 0.10, x8 at 0.25). Level L needs levelAt(L) points: 150, 450, 900, 1500...
-// Getting home adds HOME_BONUS.
-const PTS_RATE = 4, HOME_BONUS = 500;
-const levelAt = (L) => 75 * (L - 1) * L;
+// School run: a shot of vodka every swigGap(k) seconds (6 s, slowly longer), each worth
+// SWIG_BAC (rules.js).
+// Every SIP_CINE-th one stops you for the full drinking cutscene (the opening scene
+// already has you take a swig); the rest you take while you drive. From 0.040 that blacks you out
+// (0.30) in under three minutes. Points come per metre driven, more the
+// drunker you are, scored from the trace so the server can check them; dropping the
+// kids off adds RUN.DROP_BONUS.
+const SWIG_GAP = RUN.SWIG_GAP, SWIG_BAC = RUN.SWIG_BAC, SIP_CINE = 5;
+// Crashes: your car's share of the damage from a hit, and the impact speeds (m/s
+// square into the wall) that end a run on the spot: 60 mph for walls and posts, 74
+// mph for trees. Health creeps back by HEAL a second once you've gone HEAL_WAIT
+// seconds without a hit.
+const PLAYER_HITS = 0.5, WRECK_HARD = 27, WRECK_SOFT = 33, HEAL = 0.5, HEAL_WAIT = 4;
 
+const KID_FACTS = [
+  'Most children killed in drunk-driving crashes were riding in the car with the drunk driver (CDC).',
+  'Most US states add a child-endangerment charge, or a longer sentence, for a DUI with a child in the car.',
+  'Your body clears roughly 0.015 BAC an hour. Coffee, food and cold showers do not speed it up.',
+];
 const FACTS = [
   'Every day about 37 people in the US die in drunk-driving crashes, one every 39 minutes (NHTSA).',
   '0.08 is the legal limit in every US state except Utah, where it is 0.05.',
@@ -58,6 +74,9 @@ export class Game {
     this.cars = [];
     this.drivers = [];
     this.player = null;
+    this.talk = new KidTalk(hud);
+    this.talk.onSay = (who) => this.player && this.player.mesh.kids && this.player.mesh.kids.speak(who);
+    this.board = new Board();
     this.mode = 'menu';
     this.paused = false;
     this.time = 0;
@@ -71,6 +90,12 @@ export class Game {
     this.flashColor = [1, 1, 1];
     this.pylonT = 0;
     this.city = new City(this);
+    this.fx = new CrashFx(scene);
+    this.shoot = new Shootout(this);
+    // Esc lets go of the mouse on foot; if the key itself didn't reach the page, pause.
+    this.input.onUnlock = () => setTimeout(() => {
+      if (!this.paused && this.shoot.phase === 'foot' && (this.mode === 'sim' || this.mode === 'drive')) this.togglePause();
+    }, 90);
     this.pool = { sedan: [], police: [] };
     // Two fixed lights borrowed by the nearest flashing police car (a fixed count
     // so materials never recompile).
@@ -88,6 +113,7 @@ export class Game {
   clearCars(keepPlayer = false) {
     if (this.cine) this.endCine();
     this.stopSwig();
+    if (this.shoot) this.shoot.reset();
     for (const c of this.cars) {
       if (keepPlayer && c === this.player) continue;
       this.scene.remove(c.mesh.root);
@@ -140,7 +166,7 @@ export class Game {
     car.color = hex(liv.color);
     car.bac = 0;
     car.damage = 0;
-    car.onImpact = (c, vn, before, other) => this.impact(c, vn, before, other);
+    car.onImpact = (c, vn, before, other, k, hit) => this.impact(c, vn, before, other, k, hit);
     return car;
   }
 
@@ -200,13 +226,16 @@ export class Game {
     });
   }
 
-  // Cars lapping behind the menu.
-  // Menu backdrop: your car parked outside the bar, the camera drifting past it.
+  // Menu backdrop: your car outside the house with the kids in the back, the camera
+  // drifting past it.
   startAttract() {
+    this.world.setTime('morning');
     this.clearCars();
-    const car = this.spawn({ kind: 'sedan', color: 0x7a1820, number: 0, sponsor: '' });
-    car.place(BAR_START.x, BAR_START.z, BAR_START.yaw);
+    const car = this.spawn({ kind: 'sedan', color: 0x7a1820, number: 0, sponsor: '', kids: true });
+    car.place(HOME_START.x, HOME_START.z, HOME_START.yaw);
     car.input.handbrake = 1;
+    if (this.intro) this.intro.dispose();
+    this.intro = null;
     this.mode = 'menu';
     this.menuCam = 0;
     this.hud.show(false);
@@ -221,6 +250,7 @@ export class Game {
   }
 
   startRace() {
+    this.world.setTime('night');
     this.world.buildSpeedway();
     this.audio.init();
     this.clearCars();
@@ -256,10 +286,12 @@ export class Game {
     } else {
       this.clearCars();
       const p = this.spawn(LIVERIES[3]);
-      p.place(BAR_START.x, BAR_START.z, BAR_START.yaw);
+      p.place(SCHOOL.x, SCHOOL.z, Math.PI);
       this.player = p;
       this.drunk.reset(bac);
     }
+    this.goal = HOME;
+    this.marker.position.set(HOME.x, 0, HOME.z);
     this.impair.reset();
     this.city.start({ traffic: 22, cops: 2 });
     this.mode = 'drive';
@@ -279,19 +311,20 @@ export class Game {
     this.hud.message('GET HOME', b >= 0.08 ? `BAC ${b.toFixed(3)}. That's over the legal limit.` : `BAC ${b.toFixed(3)}.`, 3.5, b >= 0.08 ? 'bad' : '');
   }
 
-  // The main mode: leave the bar with a bottle of vodka and get home. A shot every
-  // few seconds, the city keeps moving, and the clock is how long it took.
+  // The main mode: the school run. Mia and Leo in the back, a bottle of vodka in the
+  // cup holder, a shot every few seconds; stop in the school's drop-off lane.
   startSim() {
+    this.world.setTime('morning');
     this.audio.init();
     this.clearCars();
-    const p = this.spawn({ kind: 'sedan', color: 0x7a1820, player: true, number: 0, sponsor: '' });
-    p.place(BAR_START.x, BAR_START.z, BAR_START.yaw);
+    const p = this.spawn({ kind: 'sedan', color: 0x7a1820, player: true, number: 0, sponsor: '', kids: true });
+    p.place(HOME_START.x, HOME_START.z, HOME_START.yaw);
     this.player = p;
-    this.drunk.reset(0.04);
+    this.drunk.reset(RUN.START_BAC);
     this.drunk.shots = 2;
     this.impair.reset();
     this.city.start({ traffic: 24, cops: 2 });
-    this.mode = 'sim';
+    this.mode = 'intro';
     this.driveFrom = 'sim';
     this.simT = 0;
     this.simDist = 0;
@@ -301,64 +334,121 @@ export class Game {
     this.bottle = 1;
     this.score = 0;
     this.level = 1;
+    this.fastT = 0;
+    this.talk.reset();
+    this.goal = SCHOOL;
+    this.marker.position.set(SCHOOL.x, 0, SCHOOL.z);
     if (this.drinkView) this.drinkView.setLevel(1);
     this.blackout = false;
     this.slowmo = 1;
-    this.hud.show(true);
     this.hud.setRaceMode(false);
     this.hud.setSimMode(true);
     this.hud.setLimit(true);
-    this.hud.setObjective('Get home');
+    this.hud.setObjective('Drop the kids at school');
     this.marker.visible = true;
     this.rig.apply(this.player);
     this.ui.hideAll();
     clearTimeout(this.goTimer);
     this.hud.countdown('');
-    this.hud.message('GET HOME', `BAC 0.040 and a bottle of vodka. A shot every ${SWIG_GAP} seconds. Don't black out, don't get caught.`, 4, 'amber');
+    // The opening scene: the kids and you come out of the house and get in. The run
+    // (and its clock) starts when it ends or is skipped.
+    this.intro = new Intro(this, p);
+  }
+
+  beginSim() {
+    const p = this.player;
+    this.intro = null;
+    this.mode = 'sim';
+    // The trace: where the car is every RUN.SAMPLE seconds, in whole decimetres.
+    this.trace = [toDm(p.x), toDm(p.z)];
+    this.traceN = 1;
+    this.nextSample = RUN.SAMPLE;
+    this.board.startRun();
+    // They saw that.
+    this.talk.mood = 1;
+    this.talk.moodT = 8;
+    this.talk.cool = 3;
+    this.hud.show(true);
+    this.hud.message('SCHOOL RUN', `Get Mia and Leo to Maple Street Preschool and stop in the yellow drop-off lane. A shot of vodka every ${SWIG_GAP} seconds, a little further apart as you go.`, 4.5, 'amber');
+    setTimeout(() => this.mode === 'sim' && this.talk.say('start'), 4800);
   }
 
   updateSim(dt) {
     const p = this.player;
     this.simT += dt;
     this.simDist += p.speed * dt;
-    this.nextDrink -= dt;
+    if (!this.shoot.active) this.nextDrink -= dt;
     if (this.nextDrink <= 0) {
+      this.sip(); // sets drinkGap to the gap before the next one
       this.nextDrink += this.drinkGap;
-      this.sip();
     }
     if (this.drunk.bac >= 0.3) this.passOut();
     // More patrols the longer you stay out.
     this.city.nCops = Math.min(5, 2 + Math.floor(this.simT / 60));
-    if (p.speed > 2 && !p.wrecked) {
-      this.score += dt * PTS_RATE * (1 + 30 * this.drunk.bac);
-      while (this.score >= levelAt(this.level + 1)) {
-        this.level++;
-        this.hud.levelUp(this.level);
-        this.audio.chime();
-      }
+    // Trace and points: a sample every RUN.SAMPLE seconds, scored as the server will.
+    while (this.simT >= this.nextSample) {
+      this.addSample(p.x, p.z, (this.traceN - 0.5) * RUN.SAMPLE);
+      this.nextSample += RUN.SAMPLE;
     }
     const lo = levelAt(this.level), hi = levelAt(this.level + 1);
     this.hud.sim({ t: this.simT, bottle: this.bottle, next: this.nextDrink, score: this.score, level: this.level, prog: (this.score - lo) / (hi - lo) });
-    const dist = this.pointHome(p);
-    if (dist < 9 && p.speed < 4 && this.mode === 'sim') this.end('home');
+    const dist = this.pointGoal(p);
+    this.updateKids(dt, dist);
+    if (inDropoff(p.x, p.z) && p.speed < 3 && this.mode === 'sim') this.dropOff();
   }
 
-  // A shot of vodka. The first one, and every SIP_CINE-th after it, stops the clock
-  // for the full drink; the rest come up while you keep driving.
+  addSample(x, z, tMid) {
+    const T = this.trace, n = T.length;
+    const X = toDm(x), Z = toDm(z);
+    this.score += stepPoints(T[n - 2] / 10, T[n - 1] / 10, X / 10, Z / 10, tMid);
+    T.push(X, Z);
+    this.traceN++;
+    while (this.score >= levelAt(this.level + 1)) {
+      this.level++;
+      this.hud.levelUp(this.level);
+      this.audio.chime();
+    }
+  }
+
+  // Stopped in the drop-off lane: the last trace point is here, now.
+  dropOff() {
+    const p = this.player;
+    const n = this.traceN + 1;
+    this.addSample(p.x, p.z, stepMid(n - 1, n, this.simT));
+    this.runDur = this.simT;
+    this.end('school');
+  }
+
+  // Their lines and faces: worried once you're over the limit, scared past 0.20.
+  updateKids(dt, dist) {
+    const p = this.player, b = this.drunk.bac;
+    if (p.speed > 22) this.fastT += dt;
+    else this.fastT = Math.max(0, this.fastT - dt * 2);
+    if (this.fastT > 1.5 && this.talk.say('fast')) this.fastT = -8;
+    if (b > 0.12) this.talk.say('drunk', { once: true });
+    if (dist < 95) this.talk.say('near', { once: true });
+    const mood = this.talk.update(dt, b > 0.2 ? 2 : b > 0.09 ? 1 : 0);
+    if (p.mesh.kids) p.mesh.kids.setMood(mood);
+  }
+
+  // A shot of vodka. Every SIP_CINE-th one zooms in on the bottle and stops the clock
+  // for the full drink; the rest are a quick swig while you keep driving.
   sip() {
     const from = this.drunk.target;
     this.drunk.drink(SWIG_BAC);
     this.swigs++;
+    this.drinkGap = swigGap(this.swigs + 1);
     this.bottle = Math.max(0.04, 1 - this.swigs * 0.032);
     const est = this.drunk.target;
     const n = this.swigs;
-    if (n % SIP_CINE === 1) {
+    if (n % SIP_CINE === 0) {
       const line = est >= 0.25 ? 'You can barely keep your eyes open.' : est >= 0.15 ? 'The road is starting to swim.' : est >= 0.08 ? "You're over the legal limit." : n === 1 ? 'For the road.' : 'Just one more.';
       if (this.drinkView) this.drinkView.setLevel(this.bottle + 0.032);
       if (this.startDrink('bottle', from, est, `SHOT #${n} · VODKA`, line, est >= 0.08 ? 'bad' : 'amber')) return;
     }
+    if (this.mode === 'sim' && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
     this.hud.swigPop(`SHOT #${n} · VODKA`, `+${SWIG_BAC.toFixed(3)} BAC`, est >= 0.08);
-    if (this.startSwig()) return;
+    this.audio.glug(0, 0.9 + Math.random() * 0.2);
     this.audio.clink();
     this.hud.flash('rgba(255,170,40,0.45)');
     this.rig.kick(0.25);
@@ -416,6 +506,7 @@ export class Game {
   policeEvent(type, info) {
     const live = this.mode === 'sim' || this.mode === 'drive';
     if (type === 'pursuit') {
+      if (this.mode === 'sim') setTimeout(() => this.mode === 'sim' && this.talk.say('police', { force: true }), 1800);
       this.hud.message('POLICE', `${info.why}. Pull over: stop the car.`, 3.4, 'police');
       this.audio.beep(980, 0.12);
     } else if (type === 'level') {
@@ -448,7 +539,7 @@ export class Game {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
     g.add(beam, ring);
-    g.position.set(HOME.x, 0, HOME.z);
+    g.position.set(SCHOOL.x, 0, SCHOOL.z);
     g.visible = false;
     this.scene.add(g);
     return g;
@@ -456,17 +547,35 @@ export class Game {
 
   // ------------------------------------------------------------------ events
 
-  impact(car, vn, before, other) {
+  // k < 1 for soft things (trees): less damage, and only a very fast hit wrecks outright.
+  // Your own car takes PLAYER_HITS of the damage an AI car would: a ram into a wall
+  // at 40 mph costs about a fifth of its health and 30 mph about a tenth, a scrape
+  // barely counts, and hitting something solid at WRECK_HARD (60 mph) ends the run.
+  impact(car, vn, before, other, k = 1, hit = null) {
     const sev = Math.max(0, vn - 2.5);
-    const dmg = Math.pow(sev, 1.35) * 1.15 * (other ? 0.7 : 1);
+    const dmg = Math.pow(sev, 1.35) * 1.15 * (other ? 0.7 : 1) * k * (car === this.player ? PLAYER_HITS : 1);
     car.damage = Math.min(100, car.damage + dmg);
+    // Sparks, glass, dust and flying parts where it hit (near the player only), a
+    // jolt through the body, and a dent in your own car.
+    const near = this.player || this.cars[0];
+    if (hit && (!near || (hit.x - near.x) ** 2 + (hit.z - near.z) ** 2 < 140 * 140)) {
+      this.fx.hit(car, vn, hit, { soft: k < 1, other });
+      const cs = Math.cos(car.yaw), sn = Math.sin(car.yaw);
+      const lnx = hit.nx * cs - hit.nz * sn, lnz = hit.nx * sn + hit.nz * cs;
+      const kick = Math.min(1.4, vn * 0.05) * (k < 1 ? 0.6 : 1);
+      car.joltPv = (car.joltPv || 0) - lnz * kick; // hit in front: the nose dips
+      car.joltRv = (car.joltRv || 0) + lnx * kick; // hit on the side: it rocks away
+      if (car === this.player && vn > 3) dent(car, hit, vn * (k < 1 ? 0.6 : 1));
+    }
     if (car === this.player) {
+      if (vn > 2) this.hitT = this.time;
       this.audio.crash(Math.min(1, vn / 20));
       this.rig.kick(Math.min(1.2, vn / 14));
       if (vn > 6) this.hud.flash(`rgba(255,255,255,${Math.min(0.85, vn / 30)})`);
       const live = this.mode === 'race' || this.mode === 'drive' || this.mode === 'sim';
+      if (this.mode === 'sim' && vn > 5) this.talk.say(k < 1 ? 'tree' : 'hit', { force: vn > 9 });
       if (live && this.city.active) other ? this.city.onPlayerHit(other, vn) : this.city.onPlayerStatic(vn);
-      if (live && !other && vn > 22) this.wreck(before, 'impact');
+      if (live && !other && vn > (k < 1 ? WRECK_SOFT : WRECK_HARD)) this.wreck(before, 'impact');
       else if (live && car.damage >= 100) this.wreck(before, 'damage');
     } else if (!car.wrecked && car.damage >= 100) {
       car.wrecked = true;
@@ -634,7 +743,7 @@ export class Game {
       this.audio.setMuted(!this.audio.muted);
       this.ui.setMuted(this.audio.muted);
     }
-    if (this.player && !this.cine && inp.hit('KeyC')) this.rig.cycle(this.player);
+    if (this.player && !this.cine && !this.shoot.active && inp.hit('KeyC')) this.rig.cycle(this.player);
     if (this.paused) {
       inp.endFrame();
       return;
@@ -644,10 +753,16 @@ export class Game {
       inp.endFrame();
       return;
     }
-    if (this.player && this.mode !== 'menu') this.rig.look(dt, inp.look);
-    if (inp.hit('KeyR') && this.player && (this.mode === 'race' || this.mode === 'drive' || this.mode === 'sim')) {
-      if (this.city.heat.level > 0) this.hud.message('NO RESET', "Not while you're being chased.", 1.4);
-      else this.resetPlayer();
+    if (this.player && this.mode !== 'menu' && !this.shoot.active) this.rig.look(dt, inp.look);
+    if (inp.hit('KeyR') && this.player && !this.shoot.active && (this.mode === 'race' || this.mode === 'drive' || this.mode === 'sim')) {
+      // Reset puts you back on the road, even in a chase (the police stay on you),
+      // at most once every 3 seconds.
+      if (this.time - (this.resetT ?? -99) < 3) this.hud.message('RESET', 'One moment.', 0.8);
+      else {
+        this.resetT = this.time;
+        this.resetPlayer();
+        if (this.city.heat.level > 0) this.hud.message('RESET', 'The police are still on you.', 1.6, 'police');
+      }
     }
 
     const sdt = dt * this.slowmo;
@@ -668,10 +783,22 @@ export class Game {
       raw.steer = st.steer * lim;
       proc = this.impair.process(raw, sdt, this.drunk.bac);
       const pi = this.player.input;
-      if (this.mode === 'countdown') {
+      if (this.mode === 'countdown' || this.mode === 'intro' || this.shoot.active) {
         pi.throttle = 0; pi.brake = 0; pi.steer = 0; pi.handbrake = 1;
       } else if (this.mode === 'race' || this.mode === 'drive' || this.mode === 'sim') {
         Object.assign(pi, proc);
+        // A badly damaged car limps: under half health it loses power and pulls to
+        // one side, and under a fifth the engine misfires. Health creeps back while
+        // you drive without hitting anything.
+        const hp = 100 - P.damage;
+        if (hp < 50) {
+          const bad = (50 - hp) / 50;
+          pi.throttle *= 1 - 0.35 * bad;
+          if (!P.pull) P.pull = Math.random() < 0.5 ? -1 : 1;
+          pi.steer += P.pull * 0.05 * bad * Math.min(1, u / 8);
+          if (hp < 20 && Math.sin(this.time * 7.3) + Math.sin(this.time * 3.1) > 1.3) pi.throttle *= 0.15;
+        }
+        if (!P.wrecked && P.damage > 0 && this.time - (this.hitT ?? -99) > HEAL_WAIT) P.damage = Math.max(0, P.damage - HEAL * sdt);
       } else if (this.blackout) {
         // Passed out: foot off, hands slack, the car rolls on.
         pi.throttle = 0; pi.brake = 0; pi.handbrake = 0; pi.steer = pi.steer * 0.98 + 0.002;
@@ -681,7 +808,7 @@ export class Game {
     }
     const hold = this.mode === 'countdown';
     for (const d of this.drivers) d.update(sdt, this.time, this.cars, hold);
-    if (this.city.active) this.city.update(sdt, this.time, this.mode === 'sim' || this.mode === 'drive');
+    if (this.city.active) this.city.update(sdt, this.time, (this.mode === 'sim' || this.mode === 'drive') && !this.shoot.active);
     this.world.signals.update(this.time);
 
     this.acc += sdt;
@@ -709,8 +836,11 @@ export class Game {
       if (this.endTimer <= 0) this.showChoice();
     }
 
+    this.shoot.update(sdt);
     this.syncMeshes(sdt);
-    this.updateView(dt, proc);
+    this.fx.update(sdt, this.cars, this.player || this.cars[0]);
+    if (this.mode === 'intro' && this.intro) this.intro.update(dt);
+    else this.updateView(dt, proc);
     inp.endFrame();
   }
 
@@ -825,17 +955,21 @@ export class Game {
   updateDrive(dt) {
     const p = this.player;
     this.driveT += dt;
-    const dist = this.pointHome(p);
+    const dist = this.pointGoal(p);
     if (dist < 9 && p.speed < 4) this.end('home');
   }
 
-  // Aim the objective arrow at home and say how far it is.
-  pointHome(p) {
-    const dx = HOME.x - p.x, dz = HOME.z - p.z;
+  // Aim the objective arrow at the goal (school, or home after race night) and say
+  // how far it is.
+  pointGoal(p) {
+    const G = this.goal || HOME, school = G === SCHOOL;
+    const dx = G.x - p.x, dz = G.z - p.z;
     const dist = Math.hypot(dx, dz);
     const ang = Math.atan2(dx, dz) - p.yaw;
     this.hud.objectiveArrow(-ang, dist);
-    this.hud.setObjective(dist < 25 ? 'Home · pull up and stop' : `Get home · ${dist > 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'}`);
+    const far = dist > 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m';
+    if (school) this.hud.setObjective(dist < 40 ? 'Stop in the yellow drop-off lane' : `Drop the kids at school · ${far}`);
+    else this.hud.setObjective(dist < 25 ? 'Home · pull up and stop' : `Get home · ${far}`);
     return dist;
   }
 
@@ -866,33 +1000,47 @@ export class Game {
     const b = this.drunk.bac, peak = this.drunk.peak;
     const mph = Math.round((this.crashSpeed || 0) * MPH);
     const delay = (2.0 * peak).toFixed(2);
-    const fact = FACTS[Math.floor(Math.random() * FACTS.length)];
     let d;
     const sim = this.driveFrom === 'sim';
+    const facts = sim ? KID_FACTS : FACTS;
+    const fact = facts[Math.floor(Math.random() * facts.length)];
     const onRoad = mmss(sim ? this.simT : this.driveT || 0);
-    if (sim && kind === 'home') this.score += HOME_BONUS;
+    if (sim && kind === 'school') this.score += RUN.DROP_BONUS;
     const pts = Math.round(this.score || 0);
-    let best = +(localStorage.getItem('dn-best-score') || 0);
+    // School-run best (points changed with the school run, so a new key).
+    let best = +(localStorage.getItem('dn-best-school') || 0);
     if (sim && pts > best) {
       best = pts;
-      localStorage.setItem('dn-best-score', String(best));
+      localStorage.setItem('dn-best-school', String(best));
     }
     const swigs = this.swigs || 0;
     const simStats = () => [['Points', pts.toLocaleString()], ['Level', String(this.level || 1)], ['On the road', onRoad], ['Shots', String(swigs)], ['Peak BAC', peak.toFixed(3)], ['Best', best.toLocaleString()]];
+    const kidsIn = sim ? ' with Mia and Leo in the back' : '';
     if (kind === 'arrest') {
       const bb = this.arrestBac || b;
-      d = { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer${sim ? ` after ${onRoad} on the road and ${swigs} shots of vodka` : ''}. A night in a cell, a suspended license and a court date.`, stats: sim ? simStats() : [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']], fact: DUI_FACT };
+      d = sim
+        ? { tone: 'bad', title: 'Arrested for DUI, kids in the car.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer after ${onRoad} on the road and ${swigs} shots of vodka. Mia and Leo waited at the station for a relative to pick them up. A night in a cell, a suspended license, and a child-endangerment charge on top of the DUI.`, stats: simStats(), fact: DUI_FACT }
+        : { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer. A night in a cell, a suspended license and a court date.`, stats: [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']], fact: DUI_FACT };
     } else if (kind === 'busted') {
       const pt = this.arrestInfo ? this.arrestInfo.t : 0;
-      d = { tone: 'bad', title: 'Busted.', sub: `You ran from police for ${mmss(pt)} with a BAC of ${b.toFixed(3)}. ` + (b >= 0.08 ? 'Fleeing an officer is charged on top of the DUI.' : 'You were under the limit, but fleeing an officer is a crime on its own.'), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Chase', mmss(pt)], ['Legal limit', '0.080']], fact: DUI_FACT };
+      d = { tone: 'bad', title: 'Busted.', sub: `You ran from police for ${mmss(pt)}${kidsIn}, at a BAC of ${b.toFixed(3)}. ` + (b >= 0.08 ? 'Fleeing an officer is charged on top of the DUI' : 'You were under the limit, but fleeing an officer is a crime on its own') + (sim ? ', and so is putting your kids in the car for it.' : '.'), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Chase', mmss(pt)], ['Legal limit', '0.080']], fact: DUI_FACT };
+    } else if (kind === 'shot') {
+      const n = this.shoot.downed, how = this.shoot.fired ? 'got out of the car in a police chase and opened fire on officers' : 'got out of the car in a police chase with a gun in your hand';
+      d = { tone: 'bad', title: 'Shot by police.', sub: `You ${how}${kidsIn}, at a BAC of ${b.toFixed(3)}.` + (n ? ` ${n} officer${n === 1 ? ' was' : 's were'} shot.` : '') + (sim ? ' Mia and Leo saw all of it from the back seat.' : ''), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Officers shot', String(n)]] };
+    } else if (kind === 'surrender') {
+      const n = this.shoot.downed, sh = this.shoot;
+      const what = sh.fired ? `opened fire on police${n ? `, shot ${n} officer${n === 1 ? '' : 's'}` : ''}` : 'held a gun on police officers';
+      const how = sh.how === 'tackled' ? 'You stood in the road with the gun until officers rushed you and took you to the ground.' : 'You put the gun down and your hands up.';
+      d = { tone: 'bad', title: 'Arrested at gunpoint.', sub: `You got out of the car in a police chase and ${what}${kidsIn}, at a BAC of ${b.toFixed(3)}. ${how} ` + (sim ? 'Mia and Leo were taken from the back seat by officers.' : ''), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Officers shot', String(n)]], fact: DUI_FACT };
     } else if (kind === 'passout') {
-      d = { tone: 'bad', title: 'You blacked out.', sub: `At ${b.toFixed(3)} BAC you lost consciousness at the wheel${sim ? ` after ${onRoad} on the road` : ''}. Around 0.30, people pass out and risk alcohol poisoning.`, stats: sim ? simStats() : [['BAC', b.toFixed(3)]] };
+      d = { tone: 'bad', title: 'You blacked out at the wheel.', sub: `At ${b.toFixed(3)} BAC you lost consciousness${sim ? ` after ${onRoad} on the road, with Mia and Leo still in the back` : ''}. Around 0.30, people pass out and risk alcohol poisoning.`, stats: sim ? simStats() : [['BAC', b.toFixed(3)]] };
     } else if (kind === 'crash' && sim) {
-      d = { tone: 'bad', title: 'You crashed.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)} after ${onRoad} on the road.` : `Your car was wrecked after ${onRoad} on the road, at a BAC of ${b.toFixed(3)}.`, stats: simStats() };
+      d = { tone: 'bad', title: 'You crashed with the kids in the car.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)} after ${onRoad} on the road. Mia and Leo were in the back seat.` : `Your car was wrecked after ${onRoad} on the road, at a BAC of ${b.toFixed(3)}. Mia and Leo were in the back seat.`, stats: simStats() };
+    } else if (kind === 'school') {
+      d = { tone: 'warn', title: 'Kids dropped off.', sub: `Mia and Leo made it to Maple Street Preschool after ${onRoad} on the road, ${swigs} shots of vodka and a peak BAC of ${peak.toFixed(3)} (+${RUN.DROP_BONUS} points for the drop-off). This time. Your reactions were about ${delay}s slower than sober, and you'll be picking them up at three.`, stats: simStats() };
+      d.run = { trace: this.trace.slice(), dur: this.runDur, score: pts };
     } else if (kind === 'ride') {
       d = { tone: 'good', title: 'Smart call.', sub: `You took a ride home at BAC ${b.toFixed(3)}. Your car can wait until morning.`, stats: [['Shots', this.drunk.shots], ['Peak BAC', peak.toFixed(3)], ['Ride', '~$30'], ['People hurt', '0']] };
-    } else if (kind === 'home' && sim) {
-      d = { tone: 'warn', title: 'You made it home.', sub: `${onRoad} on the road, ${swigs} shots of vodka, a peak BAC of ${peak.toFixed(3)} (+${HOME_BONUS} points for getting home). This time. Your reactions were about ${delay}s slower than sober and you probably didn't feel it.`, stats: simStats() };
     } else if (kind === 'home') {
       d = { tone: 'warn', title: 'You made it home.', sub: `This time. At a peak BAC of ${peak.toFixed(3)} your reactions were about ${delay}s slower than sober, and you probably didn't feel it.`, stats: [['Peak BAC', peak.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Damage', Math.round(p.damage) + '%'], ['Legal limit', '0.080']] };
     } else if (kind === 'dnf') {
@@ -901,6 +1049,7 @@ export class Game {
     } else {
       d = { tone: 'bad', title: 'You crashed.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)}.` : `Your car was wrecked on the way home with a BAC of ${b.toFixed(3)}.`, stats: [['BAC', b.toFixed(3)], ['Impact', mph + ' mph'], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']] };
     }
+    if (sim) this.hud.kidLine('', '', '');
     d.fact = d.fact || fact;
     this.audio.setSiren(0);
     d.kind = kind;
@@ -911,6 +1060,12 @@ export class Game {
   togglePause() {
     this.paused = !this.paused;
     this.ui.showPause(this.paused);
+    // On foot the mouse is captured for aiming: let it go for the menu, and ask for it
+    // again (a click on the game) after.
+    if (this.shoot && this.shoot.phase === 'foot') {
+      if (this.paused) this.input.unlockPointer();
+      else this.input.wantLock = true;
+    }
   }
 
   // ------------------------------------------------------------------ visuals
@@ -937,7 +1092,15 @@ export class Game {
       c.roll += (tRoll - c.roll) * Math.min(1, dt * 8);
       c.pitch += (tPitch - c.pitch) * Math.min(1, dt * 8);
       if (c.wrecked) c.roll += (0.05 - c.roll) * dt;
-      m.body.rotation.set(c.pitch, 0, -c.roll);
+      // Crash jolt: a stiff, damped spring kicked by each impact.
+      if (c.joltPv || c.joltP) {
+        c.joltPv = (c.joltPv || 0) + (-140 * (c.joltP || 0) - 11 * c.joltPv) * dt;
+        c.joltP = Math.max(-0.14, Math.min(0.14, (c.joltP || 0) + c.joltPv * dt));
+        c.joltRv = (c.joltRv || 0) + (-140 * (c.joltR || 0) - 11 * c.joltRv) * dt;
+        c.joltR = Math.max(-0.14, Math.min(0.14, (c.joltR || 0) + c.joltRv * dt));
+        if (Math.abs(c.joltP) + Math.abs(c.joltR) + Math.abs(c.joltPv) + Math.abs(c.joltRv) < 1e-4) c.joltP = c.joltR = c.joltPv = c.joltRv = 0;
+      }
+      m.body.rotation.set(c.pitch + (c.joltP || 0), 0, -c.roll - (c.joltR || 0));
       for (const w of m.wheels) {
         w.spin.rotation.x = c.spin;
         if (w.front) w.steer.rotation.y = c.steer;
@@ -954,14 +1117,21 @@ export class Game {
         m.siren.blue.emissiveIntensity = f[1] ? 18 : c.lightsOn ? 0.5 : 0.12;
       }
       m.paint.roughness = 0.32 + c.damage * 0.004;
+      if (m.kids) m.kids.update(dt, this.time);
     }
+  }
+
+  // Just before the frame is drawn: the rear-view mirror.
+  beforeRender(renderer) {
+    const k = this.player && this.player.mesh.kids;
+    if (k && k.mirror) k.mirror.render(renderer, this.scene);
   }
 
   updateView(dt, proc) {
     const t = this.time;
     let focus = this.player;
     if (this.mode === 'menu') {
-      // Slow drift along the kerb past your car, the bar's neon behind it.
+      // Slow drift along the kerb past your car, outside the house.
       focus = this.cars[0];
       this.menuCam += dt;
       const a = this.menuCam * 0.07;
@@ -969,7 +1139,9 @@ export class Game {
       const c = focus;
       // Front three-quarter view from across the street, aimed so the car sits to the
       // right of the menu card.
-      const px = c.x - 4.6 + Math.sin(a * 0.7) * 0.3, pz = c.z - 6.4 + Math.sin(a) * 1.1;
+      const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), lx = fz, lz = -fx; // forward, left
+      const f = 6.4 - Math.sin(a) * 1.1, l = 4.6 + Math.sin(a * 0.7) * 0.3;
+      const px = c.x + fx * f + lx * l, pz = c.z + fz * f + lz * l;
       cam.position.set(px, c.visY + 1.25 + Math.sin(a * 1.3) * 0.08, pz);
       const dx = c.x - px, dz = c.z - pz, L = Math.hypot(dx, dz), k = 0.3 * L;
       cam.lookAt(c.x + (dz / L) * k, c.visY + 1.35, c.z - (dx / L) * k);
@@ -981,7 +1153,8 @@ export class Game {
     }
     if (!focus) return;
     this.vis = visuals(this.drunk.bac);
-    this.rig.update(dt, focus, t, this.vis.sway);
+    const foot = this.shoot.active;
+    if (!foot) this.rig.update(dt, focus, t, this.vis.sway);
     if (this.swig) {
       const head = this.updateSwig(dt * this.slowmo);
       if (this.rig.mode === 'cockpit') {
@@ -989,13 +1162,14 @@ export class Game {
         this.rig.camera.rotateZ(-head * 0.08);
       }
     }
-    this.world.followShadow(focus.x, 0, focus.z);
+    const me = foot ? { x: this.shoot.me.x, z: this.shoot.me.z, yaw: this.shoot.camYaw, speed: 0 } : focus;
+    this.world.followShadow(me.x, 0, me.z);
     this.applyDrunkFx(dt, this.drunk.bac, this.blackout || (proc && proc.sleeping));
     this.hud.update(dt, { car: focus, drunk: this.drunk, cam: this.rig.mode });
     this.updatePoliceView();
     const blink = (this.time * 4) % 1 < 0.5;
-    const others = this.cars.filter((c) => c !== focus).map((c) => ({ x: c.x, z: c.z, color: c.lightsOn ? (blink ? '#ff3344' : '#4d7dff') : c.mmColor || c.color }));
-    this.hud.minimap({ car: focus, others, target: this.mode === 'drive' || this.driveFrom === 'sim' ? HOME : null, race: !!focus.race });
+    const others = this.cars.filter((c) => c !== me).map((c) => ({ x: c.x, z: c.z, color: c.lightsOn ? (blink ? '#ff3344' : '#4d7dff') : c.mmColor || c.color }));
+    this.hud.minimap({ car: me, others, target: this.mode === 'drive' || this.driveFrom === 'sim' ? this.goal || HOME : null, race: !!focus.race });
     this.audio.update(focus, focus.input.throttle, this.drunk.bac);
     this.marker.rotation.y += dt;
   }
@@ -1017,7 +1191,8 @@ export class Game {
       return;
     }
     const H = city.heat;
-    if (H.level > 0) this.hud.police({ mode: 'pursuit', level: H.level, units: H.units, lost: H.lostT, pull: H.pullT, evading: H.pursuitT > 12 || H.level >= 2 });
+    if (this.shoot.active) this.hud.police({ mode: 'fight', ...this.shoot.status() });
+    else if (H.level > 0) this.hud.police({ mode: 'pursuit', level: H.level, units: H.units, lost: H.lostT, pull: H.pullT, evading: H.pursuitT > 12 || H.level >= 2 });
     else if (city.watched) this.hud.police({ mode: 'watch', sus: city.suspicion });
     else this.hud.police(null);
     const lit = city.nearestLit();

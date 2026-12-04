@@ -2,13 +2,17 @@
 // Static colliders are registered with worldQuery as pieces are placed.
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { CITY, OVAL, ACCESS, PARKING, PARKS, HOME_BLOCK, BAR_BLOCK, roadCenters } from './config.js';
+import { CITY, OVAL, ACCESS, PARKING, PARKS, HOME_BLOCK, SCHOOL_BLOCK, roadCenters } from './config.js';
 import * as T from './track.js';
 import * as Q from './worldQuery.js';
 import * as TX from './textures.js';
 import * as RD from './roads.js';
 import { Geo } from './geo.js';
 import { buildCityDetail } from './cityDetail.js';
+import { buildSchool } from './school.js';
+import { buildHome } from './home.js';
+import { tod, setTime } from './timeOfDay.js';
+import { photoTex } from './surfaces.js';
 
 // Sweeps a cross-section (list of [d, y] in the track's radial plane) along the oval.
 function loft(ranges, step, profile, uvFn) {
@@ -87,6 +91,15 @@ export function buildWorld(scene, renderer, { shadows }) {
   const signals = buildSignals(scene);
   mark('props');
   const world = { sky, sunDir, ...lights, pylon: null, signals };
+  world.home = buildHome(scene);
+  // Morning for the school run, night for race night.
+  world.setTime = (t) => {
+    if (world.time === t) return;
+    world.time = t;
+    setTime(t);
+    renderer.toneMappingExposure = t === 'morning' ? 0.6 : 0.85;
+  };
+  world.setTime('morning');
   // The speedway, its lot and the countryside can't be seen from the menu (a city
   // street), so they're built just after the first frame, or at once if a race
   // starts first.
@@ -105,43 +118,65 @@ export function buildWorld(scene, renderer, { shadows }) {
   return world;
 }
 
+// Two skies. Night (race night): dusk, the sun just set behind the city, an
+// afterglow but no glare. Morning (the school run): a winter sunrise low in the
+// south-east, soft and hazy; no sun disc, so nothing glares.
+const SKIES = {
+  night: { elev: -0.9, azim: 250, turbidity: 4.2, rayleigh: 2.2, mie: 0.0018, g: 0.72, clouds: 0.32 },
+  morning: { elev: 6, azim: 38, turbidity: 5, rayleigh: 1.2, mie: 0.0025, g: 0.68, clouds: 0.45 },
+};
+const sunDirOf = (k) => new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SKIES[k].elev), THREE.MathUtils.degToRad(SKIES[k].azim));
+
 function buildSky(scene, renderer) {
   const sky = new Sky();
   sky.scale.setScalar(3000);
-  // Dusk: the sun has just set behind the city, so there is an afterglow but no glare.
-  const elev = -0.9, azim = 250;
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elev), THREE.MathUtils.degToRad(azim));
-  const setU = (s) => {
-    const u = s.material.uniforms;
-    u.turbidity.value = 4.2;
-    u.rayleigh.value = 2.2;
-    u.mieCoefficient.value = 0.0018;
-    u.mieDirectionalG.value = 0.72;
-    u.cloudCoverage.value = 0.32;
+  const setU = (s, k) => {
+    const u = s.material.uniforms, S = SKIES[k];
+    u.turbidity.value = S.turbidity;
+    u.rayleigh.value = S.rayleigh;
+    u.mieCoefficient.value = S.mie;
+    u.mieDirectionalG.value = S.g;
+    u.cloudCoverage.value = S.clouds;
     u.cloudDensity.value = 0.45;
-    u.sunPosition.value.copy(sunDir);
+    u.sunPosition.value.copy(sunDirOf(k));
+    u.showSunDisc.value = 0; // no blinding disc, just the glow
   };
-  setU(sky);
-  sky.material.uniforms.showSunDisc.value = 0; // no blinding disc, just the glow
   scene.add(sky);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const sky2 = new Sky();
   sky2.scale.setScalar(1000);
-  setU(sky2);
-  sky2.material.uniforms.showSunDisc.value = 0;
   envScene.add(sky2);
-  const rt = pmrem.fromScene(envScene, 0, 1, 3000);
-  scene.environment = rt.texture;
-  scene.environmentIntensity = 1.6;
-  scene.fog = new THREE.Fog(0x2c2f3d, 260, 1700);
+  const env = {};
+  for (const k of ['night', 'morning']) {
+    setU(sky2, k);
+    env[k] = pmrem.fromScene(envScene, 0, 1, 3000).texture;
+  }
+  const fogs = { night: [0x2c2f3d, 260, 1700], morning: [0x9aa9bd, 170, 1350] };
+  scene.fog = new THREE.Fog(0, 1, 2);
+  const sunDir = sunDirOf('night');
+  const look = { set time(k) {
+    setU(sky, k);
+    scene.environment = env[k];
+    scene.environmentIntensity = k === 'morning' ? 0.55 : 1.6;
+    scene.fog.color.setHex(fogs[k][0]);
+    scene.fog.near = fogs[k][1];
+    scene.fog.far = fogs[k][2];
+    sunDir.copy(sunDirOf(k));
+  } };
+  tod(look, 'time', 'night', 'morning');
   return { sky, sunDir };
 }
 
 function buildLights(scene, sunDir, shadows) {
-  // Soft skylight from the west, high enough to cast shadows (the sun itself is down).
-  const lightDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 32), THREE.MathUtils.degToRad(245));
+  // Night: soft skylight from the west, high enough to cast shadows (the sun itself
+  // is down). Morning: low golden sun from the south-east, long shadows.
+  const dirs = {
+    night: new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 32), THREE.MathUtils.degToRad(245)),
+    morning: new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 22), THREE.MathUtils.degToRad(38)),
+  };
+  const lightDir = dirs.night.clone();
   const sun = new THREE.DirectionalLight(0xffb48a, 0.9);
   sun.castShadow = shadows;
   sun.shadow.mapSize.set(2048, 2048);
@@ -152,6 +187,13 @@ function buildLights(scene, sunDir, shadows) {
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0x6f86c4, 0x2b2420, 0.85);
   scene.add(hemi);
+  const C = (h) => new THREE.Color(h);
+  tod(sun, 'color', C(0xffb48a), C(0xffcf9e));
+  tod(sun, 'intensity', 0.9, 2.0);
+  tod(hemi, 'color', C(0x6f86c4), C(0xb4c8e8));
+  tod(hemi, 'groundColor', C(0x2b2420), C(0x5e5248));
+  tod(hemi, 'intensity', 0.85, 1.05);
+  tod({ set k(t) { lightDir.copy(dirs[t]); } }, 'k', 'night', 'morning');
   const tmp = new THREE.Vector3();
   function followShadow(x, y, z) {
     // Snap to shadow-map texels so the shadows don't crawl while driving.
@@ -206,13 +248,22 @@ function buildCity(scene, shared, lamps, trees, shadows) {
   for (const x of [-92, -52, 28, 68]) lamps.push([x, PARKING.z0 + 20, 0, 1], [x, PARKING.z1 - 20, 0, -1]);
 
   // Damp after rain: a little sheen here, and the light reflections in cityDetail.
-  const asphalt = (map) => std({ map, roughness: 0.82, envMapIntensity: 0.6 });
-  scene.add(mesh(roadG.build(), asphalt(TX.road())));
-  scene.add(mesh(interG.build(), asphalt(TX.intersection())));
-  scene.add(mesh(lotG.build(), asphalt(TX.parking())));
+  // On the real asphalt the grain and cracks are in the normal and roughness maps,
+  // tiled at the photo's 3 m (wm x hm metres per UV unit).
+  const asphalt = (map, wm, hm) => {
+    const rx = wm / TX.ASPHALT_M, ry = hm / TX.ASPHALT_M;
+    const normalMap = photoTex('asphalt', 'nor', rx, ry), roughnessMap = photoTex('asphalt', 'rough', rx, ry);
+    if (!normalMap) return std({ map, roughness: 0.82, envMapIntensity: 0.6 });
+    return std({ map, normalMap, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap, roughness: 0.92, envMapIntensity: 0.6 });
+  };
+  scene.add(mesh(roadG.build(), asphalt(TX.road(), CITY.road, 12)));
+  scene.add(mesh(interG.build(), asphalt(TX.intersection(), 14, 14)));
+  scene.add(mesh(lotG.build(), asphalt(TX.parking(), 27, 27)));
 
-  // Buildings, grouped by facade style so each style is one draw call.
-  const facades = [0, 1, 2, 3].map((v) => TX.facade(v, 100 + v));
+  // Buildings, grouped by facade style so each style is one draw call. The brick
+  // styles (1 and 2) are real brick at a 14 m tile; the glass towers keep 28 m.
+  const facades = [0, 1, 2, 3].map((v) => ((v === 1 || v === 2) && TX.brickFacade(v, 100 + v)) || TX.facade(v, 100 + v));
+  const tileOf = facades.map((f) => (f.normalMap ? TX.BRICK_TILE : 28));
   const facadeG = facades.map(() => new Geo());
   const roofG = new Geo();
   const signs = [];
@@ -222,8 +273,8 @@ function buildCity(scene, shared, lamps, trees, shadows) {
   const building = (x0, z0, x1, z1, h, v, opts = {}) => {
     blds.push({ x0, z0, x1, z1, h, v, house: !!opts.groundFloor, blk });
     const g = facadeG[v];
-    const tile = 28;
-    const uo = Math.floor(r() * 8) / 8, vo = opts.groundFloor ? 0 : Math.floor(r() * 4) / 8;
+    const tile = tileOf[v], n = tile / 3.5; // bays (and floors) per tile
+    const uo = Math.floor(r() * n) / n, vo = opts.groundFloor ? 0 : Math.floor(r() * (n / 2)) / n;
     const w = (x1 - x0) / tile, d = (z1 - z0) / tile, hv = h / tile;
     g.wall(x0, z1, x1, z1, 0, h, uo, uo + w, vo, vo + hv);
     g.wall(x1, z0, x0, z0, 0, h, uo + 0.25, uo + 0.25 + w, vo, vo + hv);
@@ -267,12 +318,16 @@ function buildCity(scene, shared, lamps, trees, shadows) {
         for (let k = 0; k < 10; k++) trees.push([ix0 + 3 + r() * (ix1 - ix0 - 6), iz0 + 16 + r() * 22, 0.7 + r() * 0.4, true]);
         continue;
       }
-      if (id === BAR_BLOCK) {
-        building(167, 108, 185, 132, 7, 1, { groundFloor: true });
-        addSign(166.9, 120, -1, 0, 4.4, -1);
-        building(ix0, iz0, ix1, 104, 21, 2);
-        building(189, 108, ix1, iz1, 28, 3);
-        building(ix0, 136, 185, iz1, 14, 1);
+      if (id === SCHOOL_BLOCK) {
+        // Maple Street Preschool: a two-storey brick school behind a lawn, facing the
+        // avenue (west), with a path to the doors and a bus yard to the north. The
+        // signs, flag, bus and road paint are in school.js.
+        parkG.flat(ix0, 99, 177.6, 117.6, 0.155, (x, z) => [x / 7, z / 7]);
+        parkG.flat(ix0, 122.4, 177.6, iz1, 0.155, (x, z) => [x / 7, z / 7]);
+        building(178, 101, 218, 141, 9, 1, { groundFloor: true });
+        building(201, iz0, ix1, 98, 7, 2, { groundFloor: true }); // gym
+        for (const [x, z, s] of [[173, 141.5, 0.78], [175.6, 136.5, 0.7], [175.4, 102.5, 0.72], [172.6, 114.5, 0.66]]) trees.push([x, z, s, true]);
+        buildSchool(scene);
         continue;
       }
       const ccx = (x0 + x1) / 2, ccz = (z0 + z1) / 2;
@@ -313,35 +368,41 @@ function buildCity(scene, shared, lamps, trees, shadows) {
       }
     }
 
-  const walkMat = std({ map: TX.sidewalk(), roughness: 0.95 });
+  // Pavement slabs: the walk boxes map 3 m to one UV unit; the photo is 1.8 m.
+  const pv = 3 / TX.PAVEMENT_M, pvMap = photoTex('pavement', 'col', pv);
+  const walkMat = pvMap
+    ? std({ map: pvMap, color: new THREE.Color(1.45, 1.45, 1.45), normalMap: photoTex('pavement', 'nor', pv), roughnessMap: photoTex('pavement', 'rough', pv), roughness: 1 })
+    : std({ map: TX.sidewalk(), roughness: 0.95 });
   scene.add(mesh(walkG.build(), walkMat));
   scene.add(mesh(parkG.build(), std({ map: shared.grass, roughness: 1 })));
   facadeG.forEach((g, v) => {
+    const F = facades[v];
     const m = std({
-      map: facades[v].map,
-      emissiveMap: facades[v].emissive,
+      map: F.map,
+      emissiveMap: F.emissive,
       emissive: 0xffffff,
       emissiveIntensity: 0.8,
-      roughness: v === 0 || v === 3 ? 0.5 : 0.85,
-      metalness: v === 0 || v === 3 ? 0.2 : 0,
+      ...(F.normalMap
+        ? { color: new THREE.Color(1.2, 1.2, 1.2), normalMap: F.normalMap, roughnessMap: F.roughnessMap, roughness: 1, envMapIntensity: 0.9 }
+        : { roughness: v === 0 || v === 3 ? 0.5 : 0.85, metalness: v === 0 || v === 3 ? 0.2 : 0 }),
     });
+    tod(m, 'emissiveIntensity', 0.8, 0.14); // lit windows
     scene.add(mesh(g.build(), m, { cast: true }));
   });
   scene.add(mesh(roofG.build(), std({ map: TX.concrete(31, '#55534f'), roughness: 0.95 }), { cast: true }));
 
   // Neon signs (unlit, pushed above the bloom threshold).
-  const signMats = SIGNS.map(([t, c]) => new THREE.MeshBasicMaterial({ map: TX.neonSign(t, c), color: new THREE.Color(2.2, 2.2, 2.2) }));
-  const barMat = new THREE.MeshBasicMaterial({ map: TX.neonSign('LAST CALL', '#ff3d8b'), color: new THREE.Color(2.6, 2.6, 2.6) });
+  const signMats = SIGNS.map(([t, c]) => tod(new THREE.MeshBasicMaterial({ map: TX.neonSign(t, c) }), 'color', new THREE.Color(2.2, 2.2, 2.2), new THREE.Color(0.95, 0.95, 0.95)));
   const signGeo = new THREE.PlaneGeometry(5.6, 1.4);
   for (const s of signs) {
-    const m = new THREE.Mesh(s.idx < 0 ? new THREE.PlaneGeometry(9, 2.2) : signGeo, s.idx < 0 ? barMat : signMats[s.idx]);
+    const m = new THREE.Mesh(signGeo, signMats[s.idx]);
     m.position.set(s.x, s.y, s.z);
     m.rotation.y = Math.atan2(s.nx, s.nz);
     scene.add(m);
   }
 
   mark('city-base');
-  return buildCityDetail(scene, { blds, lamps, trees, signs, signColors: (i) => (i < 0 ? '#ff3d8b' : SIGNS[i][1]), shadows });
+  return buildCityDetail(scene, { blds, lamps, trees, signs, signColors: (i) => SIGNS[i][1], shadows });
 }
 
 function buildLamps(scene, shared, spots) {
@@ -355,14 +416,14 @@ function buildLamps(scene, shared, spots) {
   const poolGeo = new THREE.PlaneGeometry(12, 12);
   poolGeo.rotateX(-Math.PI / 2);
   const metal = std({ color: 0x2a2d31, roughness: 0.5, metalness: 0.7 });
-  const bulb = new THREE.MeshBasicMaterial({ color: new THREE.Color(5.5, 4.2, 2.6) });
+  const bulb = tod(new THREE.MeshBasicMaterial(), 'color', new THREE.Color(5.5, 4.2, 2.6), new THREE.Color(0.75, 0.72, 0.66));
   const pool = new THREE.MeshBasicMaterial({
     map: shared.glow, color: new THREE.Color(0.55, 0.42, 0.26), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
   const poles = new THREE.InstancedMesh(poleGeo, metal, n);
   const arms = new THREE.InstancedMesh(armGeo, metal, n);
   const heads = new THREE.InstancedMesh(headGeo, bulb, n);
-  const pools = new THREE.InstancedMesh(poolGeo, pool, n);
+  const pools = tod(new THREE.InstancedMesh(poolGeo, pool, n), 'visible', true, false);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
   spots.forEach(([x, z, dx, dz], i) => {
     q.setFromAxisAngle(up, Math.atan2(dx, dz));
@@ -405,7 +466,7 @@ function buildTrees(scene, spots) {
     crowns.setMatrixAt(i, m);
     col.setHSL(0.22 + r() * 0.1, 0.35 + r() * 0.2, 0.16 + r() * 0.1);
     crowns.setColorAt(i, col);
-    Q.addPole(x, z, 0.3 * s);
+    Q.addPole(x, z, 0.3 * s, Q.TREE_HIT);
     Q.addCamBall(x, (raised ? 0.15 : 0) + 4.8 * s, z, 2.5 * s);
   });
   trunks.castShadow = crowns.castShadow = true;

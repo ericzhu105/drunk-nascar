@@ -10,6 +10,7 @@ export class Input {
     this.kbSteer = 0;
     this.padPrev = [];
     window.addEventListener('keydown', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') return; // typing a name
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
@@ -21,21 +22,33 @@ export class Input {
     });
     // look: drag distance this frame (px), which buttons are held, and whether the
     // view was clicked this frame.
-    this.look = { dx: 0, dy: 0, held: 0, clicked: false };
+    this.look = { dx: 0, dy: 0, held: 0, clicked: false, fire: false };
   }
 
-  // Mouse look only starts on the 3D view itself, never on menus or buttons.
+  // Mouse look only starts on the 3D view itself, never on menus or buttons. On foot
+  // (wantLock) the first click grabs the mouse (pointer lock) like a shooter does, and
+  // that click doesn't shoot. If the browser keeps refusing the lock, clicks just shoot.
   attach(canvas) {
     const L = this.look;
+    this.canvas = canvas;
+    this.wantLock = false;
+    this.lockFails = canvas.requestPointerLock ? 0 : 9;
+    this.lockAsked = false;
     canvas.addEventListener('mousedown', (e) => {
       if (e.button !== 0 && e.button !== 2) return;
       e.preventDefault();
+      if (this.wantLock && !L.locked && this.lockFails < 2) {
+        this.lockAsked = true;
+        this.lockPointer();
+        return;
+      }
       L.held |= e.button === 0 ? 1 : 2;
       L.clicked = true;
+      if (e.button === 0) L.fire = true;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mousemove', (e) => {
-      if (!L.held) return;
+      if (!L.held && !L.locked) return;
       L.dx += e.movementX || 0;
       L.dy += e.movementY || 0;
     });
@@ -43,6 +56,33 @@ export class Input {
       L.held &= e.button === 0 ? ~1 : e.button === 2 ? ~2 : 3;
       if (!e.buttons) L.held = 0;
     });
+    document.addEventListener('pointerlockchange', () => {
+      L.locked = document.pointerLockElement === canvas;
+      if (L.locked) this.lockFails = 0;
+      else {
+        L.held = 0;
+        if (this.wantLock && this.onUnlock) this.onUnlock(); // Esc let go of the mouse
+      }
+    });
+    document.addEventListener('pointerlockerror', () => {
+      if (this.lockAsked) this.lockFails++;
+      this.lockAsked = false;
+    });
+  }
+
+  lockPointer() {
+    if (this.look.locked || !this.canvas || this.lockFails >= 2) return;
+    try {
+      const p = this.canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => {});
+    } catch {
+      // Not allowed right now (no click yet): the next click asks again.
+    }
+  }
+
+  unlockPointer() {
+    this.wantLock = false;
+    if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   }
 
   // Returns true once per press.
@@ -68,11 +108,13 @@ export class Input {
       if (s[0] > 1) { s[0] = 1; s[1] = Math.min(0, s[1]); }
       if (s[0] < -1) { s[0] = -1; s[1] = Math.max(0, s[1]); }
     };
-    spring(S.steer, want, want === 0 ? 11 : want * S.steer[0] < 0 ? 13 : 8.5);
+    // Gentle enough that a tap is a small correction and holding a key turns the
+    // wheel in over about 0.6 s.
+    spring(S.steer, want, want === 0 ? 8 : want * S.steer[0] < 0 ? 9.5 : 6);
     const wantThr = k.has('KeyW') || k.has('ArrowUp') ? 1 : 0;
     const wantBrk = k.has('KeyS') || k.has('ArrowDown') ? 1 : 0;
-    spring(S.thr, wantThr, wantThr ? 7 : 12);
-    spring(S.brk, wantBrk, wantBrk ? 13 : 16);
+    spring(S.thr, wantThr, wantThr ? 4.8 : 8.5);
+    spring(S.brk, wantBrk, wantBrk ? 9 : 12);
     this.kbSteer = S.steer[0];
     let steer = this.kbSteer;
     let throttle = Math.max(0, S.thr[0]);
@@ -109,5 +151,6 @@ export class Input {
     this.look.dx = 0;
     this.look.dy = 0;
     this.look.clicked = false;
+    this.look.fire = false;
   }
 }

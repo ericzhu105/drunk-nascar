@@ -182,7 +182,9 @@ export class Car {
       this.z += _c.nz * _c.depth;
       const before = this.speed;
       const vn = this.contact(c.o, _c.nx, _c.nz, 0.22, 0.35);
-      if (vn > 0.5 && this.onImpact) this.onImpact(this, vn, before, null);
+      // Where it touched (on the circle's rim) and the push-out normal, for the
+      // sparks and dents.
+      if (vn > 0.5 && this.onImpact) this.onImpact(this, vn, before, null, _c.k, { x: px - _c.nx * c.r, z: pz - _c.nz * c.r, nx: _c.nx, nz: _c.nz });
     }
   }
 
@@ -243,8 +245,9 @@ export function collideCars(cars) {
           A.vx += (jt * tx) / A.mass; A.vz += (jt * tz) / A.mass;
           B.vx -= (jt * tx) / B.mass; B.vz -= (jt * tz) / B.mass;
           if (-vn > 0.6) {
-            if (A.onImpact) A.onImpact(A, -vn, A.speed, B);
-            if (B.onImpact) B.onImpact(B, -vn, B.speed, A);
+            const hx = A.x + rApx - nx * p.r, hz = A.z + rApz - nz * p.r;
+            if (A.onImpact) A.onImpact(A, -vn, A.speed, B, 1, { x: hx, z: hz, nx, nz });
+            if (B.onImpact) B.onImpact(B, -vn, B.speed, A, 1, { x: hx, z: hz, nx: -nx, nz: -nz });
           }
         }
     }
