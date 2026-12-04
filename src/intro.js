@@ -28,6 +28,7 @@ const T = {
   swig: 11.75, worried: 12.4, turn: [13.4, 14.2], miaLine: 14.0, leoLine: 15.9, turnBack: [17.6, 18.2], end: 18.4,
 };
 const MIA_AT = 0.35, LEO_AT = 0.8; // when each kid sets off
+const CRANK = 0.85; // seconds from turning the key to the engine catching
 const RATE_OUT = 1.5, RATE_IN = 1.15; // timeline seconds per real second, outside / in the car
 // The story, on screen while everyone walks out (timeline seconds).
 const CAPS = [
@@ -60,7 +61,7 @@ function keys(K, u) {
   return a.map((v, j) => (j === 6 ? a[6] + wrap(b[6] - a[6]) * k : lerp(v, b[j], k)));
 }
 
-const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
 
 export class Intro {
   constructor(game, car) {
@@ -107,6 +108,8 @@ export class Intro {
       [1, SEATS.driver.x, SEATS.driver.z, dy, 1, -0.12, 0],
     ];
     this.W = {};
+    this.fired = new Set(); // sounds already played
+    this.crank = -1; // seconds since the key turned
     for (const [name, P] of Object.entries(this.C)) {
       P.seated = false;
       P.scripted = true;
@@ -134,6 +137,16 @@ export class Intro {
     game.hud.show(false);
   }
 
+  // From the driver's seat, looking out (for the street's sound).
+  get inside() {
+    return this.t >= T.cutC;
+  }
+
+  // A point in the car's frame, in the world.
+  spot(x, y, z) {
+    return this.m.root.localToWorld(new THREE.Vector3(x, y, z));
+  }
+
   // The pavement is a kerb's height above the road.
   ground(x) {
     return 0.15 * smooth((this.kerbX - x) / 0.2 + 0.5);
@@ -156,6 +169,11 @@ export class Intro {
     const p = path.at(s);
     const amp = clamp01((path.L - s) / 0.35) * clamp01(ds / (dt || 1) / 0.4);
     this.place(W, p.x, p.z, this.ground(p.x), p.yaw, dt);
+    // A footstep each time a heel comes down (the legs are furthest apart at
+    // ph = pi/2 + k pi).
+    const k = Math.floor(W.ph / Math.PI - 0.5);
+    if (k > W.k && amp > 0.25) this.g.audio.step(P.root.getWorldPosition(_w), { kind: name === 'parent' ? 'shoe' : 'kid', run });
+    W.k = k;
     P.pose({ walk: amp, ph: W.ph, run: run ? 1 : 0, ...extra });
     return s >= path.L;
   }
@@ -260,11 +278,54 @@ export class Intro {
     if (t >= T.leoLine && this.lines === 1) this.say('Leo', 'Is that juice?');
 
     this.camera(t, tip);
+    this.sounds(t); // after the camera: they're placed around it
     g.world.followShadow(this.car.x, 0, this.car.z);
     g.applyDrunkFx(dt, g.drunk.bac, false);
-    // The engine starts once your door is shut.
-    g.audio.update({ rpm: 820, speed: 0, slip: 0, wrecked: t < T.frontShut[1] }, 0, g.drunk.bac);
+    // The engine: you turn the key once your door is shut; it cranks, catches with
+    // a rev and settles to idle.
+    let rpm = 820, thr = 0;
+    if (this.crank >= 0) {
+      this.crank += dt;
+      const x = (this.crank - CRANK) / 0.2;
+      if (x > 0) {
+        const f = x * Math.exp(1 - x);
+        rpm += 1000 * f;
+        thr = 0.5 * f;
+      }
+    }
+    g.audio.update({ rpm, speed: 0, slip: 0, wrecked: !(this.crank >= CRANK) }, thr, g.drunk.bac);
     if (t >= T.end) this.finish();
+  }
+
+  // Each sound once, as its moment comes: the front door, the car doors, the kids
+  // dropping onto the back seat and buckling up, you getting in, the key. The doors
+  // and belts are turned up past what the distance alone would give: they're the
+  // story's beats, heard from the road.
+  sounds(t) {
+    const A = this.g.audio, hp = this.home.pos;
+    const cue = (key, at, fn) => {
+      if (t >= at && !this.fired.has(key)) {
+        this.fired.add(key);
+        fn();
+      }
+    };
+    const house = { x: hp.x, y: 1.1, z: hp.z };
+    const rear = () => this.spot(-0.95, 0.9, -1.0), front = () => this.spot(1.0, 0.9, -0.55);
+    cue('houseOpen', 0.02, () => A.houseDoor(house, true, 1.8));
+    cue('rearOpen', T.rearOpen[0], () => A.carDoor(rear(), true, 1.6));
+    cue('miaSeat', lerp(T.miaIn[0], T.miaIn[1], 0.38), () => A.seat(rear(), 0.6));
+    cue('houseShut', T.houseShut[1] - 0.03, () => A.houseDoor(house, false, 1.8));
+    cue('leoSeat', lerp(T.leoIn[0], T.leoIn[1], 0.38), () => A.seat(rear(), 0.5));
+    cue('miaBelt', T.miaSlide[1], () => A.belt(this.spot(SEATS.mia.x, 0.8, SEATS.mia.z), 2));
+    cue('rearShut', T.rearShut[1] - 0.03, () => A.carDoor(rear(), false, 1.6));
+    cue('leoBelt', T.rearShut[1] + 0.1, () => A.belt(this.spot(SEATS.leo.x, 0.8, SEATS.leo.z), 1.2));
+    cue('frontOpen', T.frontOpen[0], () => A.carDoor(front(), true));
+    cue('parentSeat', lerp(T.parentIn[0], T.parentIn[1], 0.62), () => A.seat(this.spot(SEATS.driver.x, 0.6, SEATS.driver.z), 1.2));
+    cue('frontShut', T.frontShut[1] - 0.03, () => A.carDoor(front(), false));
+    cue('key', T.frontShut[1] + 0.2, () => {
+      A.ignition(CRANK);
+      this.crank = 0;
+    });
   }
 
   caption(t) {
@@ -341,6 +402,7 @@ export class Intro {
     this.K.doors.front.set(0);
     this.home.open(0);
     if (g.swig) g.stopSwig();
+    g.audio.stopCrank();
     if (this.lines < 2) g.hud.kidLine('Mia', 'What are you drinking?', color('Mia'));
     this.K.setMood(1);
     this.cam.fov = this.fov0;
