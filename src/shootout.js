@@ -559,7 +559,7 @@ export class Shootout {
         if (m.isMesh) m.castShadow = true;
       });
     }
-    Object.assign(o, { hp: 100, state: 'exit', t: 0, fireT: 0, moveT: rand(6, 10), hitT: 0, ph: 0, speed: 0, losT: 0, fall: 0, side: 1, aim: 0, crouch: 0, mode: 'cover', modeT: rand(0.2, 1), burst: 0, ammo: COP_MAG, reloadT: 0, supT: 0, kick: 0, limp: false, spot: null, yaw: undefined });
+    Object.assign(o, { hp: 100, state: 'exit', t: 0, fireT: 0, moveT: rand(6, 10), hitT: 0, ph: 0, speed: 0, losT: 0, fall: 0, side: 1, aim: 0, crouch: 0, mode: 'cover', modeT: rand(0.2, 1), burst: 0, ammo: COP_MAG, reloadT: 0, supT: 0, kick: 0, limp: false, spot: null, yaw: undefined, stepK: -1, opened: false, fell: false });
     this.g.scene.add(o.P.root);
     return o;
   }
@@ -834,6 +834,7 @@ export class Shootout {
     const g = this.g;
     this.phase = 'dead';
     this.fall = 0;
+    this.fell = false;
     this.me.yaw = Math.atan2(-d.x, -d.z);
     g.input.unlockPointer?.();
     g.pendingEnd = 'shot';
@@ -851,6 +852,7 @@ export class Shootout {
     this.how = how;
     this.surrendered = true;
     this.t = 0;
+    this.knelt = false;
     g.input.unlockPointer?.();
     {
       this.gun.visible = false;
@@ -863,6 +865,7 @@ export class Shootout {
       gun.visible = true;
       gun.position.set(me.x + Math.sin(me.yaw) * 0.5, me.y + 0.02, me.z + Math.cos(me.yaw) * 0.5);
       gun.rotation.set(0, me.yaw + 1.2, Math.PI / 2);
+      g.audio.clatter(gun.position);
       this.say(pick(SHOUTS.cuff));
     }
     g.pendingEnd = 'surrender';
@@ -885,6 +888,7 @@ export class Shootout {
     const g = this.g, car = g.player, K = car.mesh.kids, P = K.cast.parent;
     g.stopSwig();
     Object.assign(this, { active: true, phase: 'out', t: 0, car, K, P });
+    g.audio.carDoor(this.toWorld(car, DOOR.x - 0.45, DOOR.z + 0.2, { y: 0.9 }), true);
     P.scripted = true;
     P.seated = false;
     P.root.visible = true;
@@ -945,6 +949,7 @@ export class Shootout {
     P.scripted = false;
     this.gun.visible = false;
     this.K.doors.front.set(0);
+    g.audio.carDoor(this.toWorld(this.car, DOOR.x - 0.45, DOOR.z + 0.2, { y: 0.9 }), false);
     this.active = false;
     this.phase = '';
     setCockpitView(this.car.mesh, g.rig.mode === 'cockpit');
@@ -1032,6 +1037,10 @@ export class Shootout {
       return;
     } else if (this.phase === 'dead') {
       this.fall = Math.min(1, this.fall + dt / 0.7);
+      if (this.fall >= 0.9 && !this.fell) {
+        this.fell = true;
+        g.audio.fall(me, 1.2);
+      }
       const k = this.fall * this.fall;
       P.root.position.set(me.x, me.y + 0.14 * k, me.z);
       P.root.rotation.set(-Math.PI / 2 * k * 0.97, me.yaw, 0, 'YXZ');
@@ -1041,6 +1050,10 @@ export class Shootout {
     } else if (this.phase === 'hands') {
       // Hands up, then down on your knees.
       const k = smooth(this.t / 0.5), kneel = smooth((this.t - 1.0) / 0.8);
+      if (kneel > 0.85 && !this.knelt) {
+        this.knelt = true;
+        g.audio.land(me, 0.2);
+      }
       P.root.position.set(me.x, me.y, me.z);
       P.root.rotation.set(0, me.yaw, 0);
       poseBody(P, {}, { hands: k, crouch: 0.85 * kneel });
@@ -1094,6 +1107,7 @@ export class Shootout {
     if (inp.hit('Space') && !me.air && me.crouch < 0.5 && !(this.stagger > 0)) {
       me.vy = JUMP_V * (this.limp ? 0.6 : 1);
       me.air = true;
+      g.audio.step(me, { run: 1, vol: 0.55 }); // pushing off
     }
     if (me.air) {
       me.vy -= GRAV * dt;
@@ -1102,6 +1116,7 @@ export class Shootout {
         me.y = _s.h;
         me.air = false;
         me.land = clamp01(-me.vy / 5);
+        g.audio.land(me, me.land);
         me.vy = 0;
       }
     } else me.y += (_s.h - me.y) * Math.min(1, dt * 14);
@@ -1130,6 +1145,11 @@ export class Shootout {
     const step = P.d.leg * (me.run ? 1.3 : 0.8);
     me.ph += (me.speed * dt) / (2 * step) * TAU;
     const amp = me.air ? 0 : smooth(me.speed / 1.2);
+    // A footstep each time a heel comes down (legs furthest apart at ph = pi/2 + k pi):
+    // softer creeping in a crouch, scuffing more the drunker you are.
+    const sk = Math.floor(me.ph / Math.PI - 0.5);
+    if (sk > this.stepK && amp > 0.3) g.audio.step(me, { run: me.run && me.speed > 3, soft: me.crouch, drag: bac * 3 });
+    this.stepK = sk;
     P.root.position.set(me.x, me.y, me.z);
     P.root.rotation.set(0, me.yaw, 0);
     const pitch = Math.atan2(T.y - (me.y + 1.42 - DUCK * me.crouch), Math.max(1, Math.hypot(tx, tz)));
@@ -1274,6 +1294,10 @@ export class Shootout {
       o.kick = Math.max(0, o.kick - dt * 7);
       if (o.state === 'down') {
         o.fall = Math.min(1, o.fall + dt / 0.6);
+        if (o.fall >= 0.9 && !o.fell) {
+          o.fell = true;
+          g.audio.fall(o);
+        }
         const k = o.fall * o.fall;
         P.root.position.set(o.x, o.y + 0.14 * k, o.z);
         P.root.rotation.set(-Math.PI / 2 * k * 0.97, o.yaw, 0, 'YXZ');
@@ -1291,6 +1315,10 @@ export class Shootout {
         // Out of the door and a step away from the car, drawing.
         const u = smooth(o.t / 0.7);
         this.toWorld(c.car, o.side * lerp(0.95, 1.6, u), -0.25, o);
+        if (!o.opened) {
+          o.opened = true;
+          g.audio.carDoor({ x: o.x, y: 0.9, z: o.z }, true);
+        }
         face = c.car.yaw + (o.side > 0 ? Math.PI / 2 : -Math.PI / 2) * (1 - u) + wrap(face - c.car.yaw) * u;
         aim = u;
         crouch = 0.3 * (1 - u);
@@ -1314,6 +1342,7 @@ export class Shootout {
         aim = 0;
         if (dd < 0.4) {
           o.state = 'gone';
+          g.audio.carDoor({ x: o.x, y: 0.9, z: o.z }, false);
           this.stow(o);
           this.cops.splice(this.cops.indexOf(o), 1);
           if (!this.cops.some((k) => k.cop === c)) {
@@ -1335,6 +1364,9 @@ export class Shootout {
       o.aim += (aim - o.aim) * Math.min(1, dt * 8);
       o.crouch += (crouch - o.crouch) * Math.min(1, dt * 8);
       o.ph += (speed * dt) / (2 * P.d.leg * (run ? 1.3 : 0.8)) * TAU;
+      const sk = Math.floor(o.ph / Math.PI - 0.5);
+      if (sk > o.stepK && speed > 0.5) g.audio.step(o, { kind: 'boot', run });
+      o.stepK = sk;
       P.root.position.set(o.x, o.y, o.z);
       P.root.rotation.set(0, o.yaw, 0);
       const pitch = Math.atan2(me.y + 1.2 - DUCK * me.crouch - (o.y + 1.42 - DUCK * o.crouch), Math.max(1, dist(o, me)));

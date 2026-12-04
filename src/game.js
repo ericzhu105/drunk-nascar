@@ -53,22 +53,25 @@ const SWIG_GAP = RUN.SWIG_GAP, SWIG_BAC = RUN.SWIG_BAC, SIP_CINE = 5;
 // seconds without a hit.
 const PLAYER_HITS = 0.5, WRECK_HARD = 27, WRECK_SOFT = 33, HEAL = 0.5, HEAL_WAIT = 4;
 
+// End-screen facts (checked against NHTSA and CDC in December 2026; the kids'
+// in-game ones are in kidTalk.js).
 const KID_FACTS = [
-  'Most children killed in drunk-driving crashes were riding in the car with the drunk driver (CDC).',
+  '1 in 4 children killed in US traffic crashes in 2023 died in a drunk-driving crash (NHTSA).',
   'Most US states add a child-endangerment charge, or a longer sentence, for a DUI with a child in the car.',
-  'Your body clears roughly 0.015 BAC an hour. Coffee, food and cold showers do not speed it up.',
+  'Of children killed riding with a drunk driver, half were not buckled up (CDC).',
 ];
 const FACTS = [
-  'Every day about 37 people in the US die in drunk-driving crashes, one every 39 minutes (NHTSA).',
+  'Every day about 32 people in the US die in drunk-driving crashes: one every 44 minutes (NHTSA, 2024).',
   '0.08 is the legal limit in every US state except Utah, where it is 0.05.',
   'Your body clears roughly 0.015 BAC an hour. Coffee, food and cold showers do not speed it up.',
-  'Alcohol slows reactions and narrows vision before you feel drunk. Most impaired drivers think they are fine.',
+  'Even at 0.02 BAC, vision and the ability to do two things at once start to decline (NHTSA).',
 ];
-const DUI_FACT = 'NHTSA puts the average cost of a DUI at about $10,000: fines, legal fees, higher insurance and time off work.';
+const DUI_FACT = 'NHTSA says a first DUI can cost upwards of $10,000 in fines and legal fees, before higher insurance and time off work.';
 
 export class Game {
   constructor({ scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui }) {
     Object.assign(this, { scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui });
+    audio.cam = rig.camera; // street sounds are placed around the camera
     this.drinkView = null; // set once it's built, just after the menu shows
     this.cine = null;
     this.cars = [];
@@ -391,7 +394,7 @@ export class Game {
       this.nextSample += RUN.SAMPLE;
     }
     const lo = levelAt(this.level), hi = levelAt(this.level + 1);
-    this.hud.sim({ t: this.simT, bottle: this.bottle, next: this.nextDrink, score: this.score, level: this.level, prog: (this.score - lo) / (hi - lo) });
+    this.hud.sim({ t: this.simT, bottle: this.bottle, next: this.nextDrink, score: this.score, level: this.level, prog: (this.score - lo) / (hi - lo), shots: this.swigs });
     const dist = this.pointGoal(p);
     this.updateKids(dt, dist);
     if (inDropoff(p.x, p.z) && p.speed < 3 && this.mode === 'sim') this.dropOff();
@@ -447,7 +450,8 @@ export class Game {
       if (this.drinkView) this.drinkView.setLevel(this.bottle + 0.032);
       if (this.startDrink('bottle', from, est, `SHOT #${n} · VODKA`, line, est >= 0.08 ? 'bad' : 'amber')) return;
     }
-    if (this.mode === 'sim' && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
+    // Every so often one of the kids begs him to stop and the other says a fact.
+    if (this.mode === 'sim' && !this.talk.fact(this.drunk.bac) && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
     this.hud.swigPop(`SHOT #${n} · VODKA`, `+${SWIG_BAC.toFixed(3)} BAC`, est >= 0.08);
     if (this.startSwig()) return;
     this.audio.glug(0, 0.9 + Math.random() * 0.2);
@@ -837,6 +841,12 @@ export class Game {
       if (this.endTimer <= 0) this.showChoice();
     }
 
+    // The street: far-off traffic and, by day, birds while you're out in the city,
+    // dull through the glass from the driver's seat.
+    const street = this.city.active && (this.mode === 'intro' || this.mode === 'sim' || this.mode === 'drive' || this.mode === 'wrecking');
+    this.audio.ambience(dt, street ? 1 : 0, this.world.time === 'morning');
+    this.audio.setInside(this.mode === 'intro' ? (this.intro && this.intro.inside ? 1 : 0) : this.player && !this.shoot.active && this.rig.mode === 'cockpit' ? 1 : 0);
+
     this.shoot.update(sdt);
     this.syncMeshes(sdt);
     this.fx.update(sdt, this.cars, this.player || this.cars[0]);
@@ -998,6 +1008,7 @@ export class Game {
     this.stopSwig();
     this.mode = 'ended';
     this.audio.silenceCar();
+    if (kind === 'arrest' || kind === 'busted' || kind === 'surrender') this.audio.cuffs();
     const b = this.drunk.bac, peak = this.drunk.peak;
     const mph = Math.round((this.crashSpeed || 0) * MPH);
     const delay = (2.0 * peak).toFixed(2);
@@ -1050,7 +1061,10 @@ export class Game {
     } else {
       d = { tone: 'bad', title: 'You crashed.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)}.` : `Your car was wrecked on the way home with a BAC of ${b.toFixed(3)}.`, stats: [['BAC', b.toFixed(3)], ['Impact', mph + ' mph'], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']] };
     }
-    if (sim) this.hud.kidLine('', '', '');
+    if (sim) {
+      this.hud.kidLine('', '', '');
+      this.hud.fact('');
+    }
     d.fact = d.fact || fact;
     this.audio.setSiren(0);
     d.kind = kind;
