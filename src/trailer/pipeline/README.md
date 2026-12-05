@@ -14,7 +14,36 @@ Output goes to `$TRAILER_ROOT` (default `~/.cache/drunk-nascar-trailer`), outsid
 Run the Python with `python3 -I`. Don't edit anything under `src/` while a capture runs:
 Vite reloads the page and the capture dies.
 
-## v3 (current): backstory, the drinking and driving, the school
+## v5 (current): the phonk cut
+
+v3's story re-cut to a 140 bpm drift-phonk beat, every cut on a beat (`cut_v5.py`, 31 s):
+
+- The backstory runs under a muffled build: an 808 cowbell riff in F minor, then kick and clap,
+  then hats and a distorted 808, the low-pass opening bar by bar; the bar before the drop loses
+  its bass, rolls a snare and leaves the last beat empty for a reversed crash.
+- The drop lands on SCHOOL RUN, then a bar per shot of vodka (a crash on each); the beat ducks
+  under the gulps.
+- A tape stop runs into the head-on, then silence, a boom and a riser into the second drop
+  (SHOT #4).
+- It gets harder into the school (16th hats, the riff doubled an octave up). The beat cuts dead
+  when the car stops.
+- The title slams in on the third drop. Two bars, then the last hit.
+
+The picture bumps on the claps, punches in on the cuts and flashes on the drops.
+
+1. Title card: `cards.py $TRAILER_ROOT/v2/cards5 0 260 --h 1080 --fps 60 --slam` (no fade in: it
+   drops in on the beat).
+2. `edit5.py OUT.mp4`: cut, beat, mix (-12.5 LUFS) and encode. Everything is synthesized in the
+   script (no samples, nothing downloaded, no voices). `STEMS=1` prints each instrument's level in
+   the first drop and the levels second by second, and writes `v2/edit/music.wav`;
+   `AUDIO_ONLY=1` makes the sound only (seconds); `REMUX=<an earlier render of this cut>` keeps its
+   picture.
+3. Checks: `verify.py OUT.mp4`; `spec.py IN.wav OUT.png --beats 11.2,140` draws a spectrogram on the
+   beat grid; `clicks.py OUT.mp4 --grid 11.2,140` lists spikes no drum hit explains;
+   `diffscan.py FRAMES take:a-b ...` finds the game's own camera cuts, so a shot can be moved onto a
+   beat without crossing one.
+
+## v3: backstory, the drinking and driving, the school
 
 About 31 s in three acts: the game's opening scene, the school run in first person with the
 shots of vodka, and the last 100 m to Maple Street Preschool from four cameras, cut to black

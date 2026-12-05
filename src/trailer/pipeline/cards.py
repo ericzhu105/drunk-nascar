@@ -1,6 +1,8 @@
 # Title cards, frame by frame, in the game's own type (Avenir Next Condensed Heavy Italic,
 # white DRUNK with its double-vision ghost, amber NASCAR, red end title).
-# python3 -I cards.py OUTDIR [END_FRAMES LOGO_FRAMES] [--h 1080] [--fps 60]
+# python3 -I cards.py OUTDIR [END_FRAMES LOGO_FRAMES] [--h 1080] [--fps 60] [--slam]
+#   --slam: the title lands on a beat (no fade in: it drops in from 116% in 0.22 s, the
+#   double vision wide on impact), for the phonk cut.
 #   -> OUTDIR/end/00001.jpg..., OUTDIR/logo/00001.jpg... (END_FRAMES 0 skips the end card)
 import os, sys, math, argparse
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -11,6 +13,7 @@ ap.add_argument('end', type=int, nargs='?', default=93)
 ap.add_argument('logo', type=int, nargs='?', default=150)
 ap.add_argument('--h', type=int, default=816)
 ap.add_argument('--fps', type=int, default=30)
+ap.add_argument('--slam', action='store_true')
 A = ap.parse_args()
 OUT = A.out
 W, H = 1920, A.h
@@ -107,6 +110,12 @@ def card_logo(n):
         cx, top = W / 2, H / 2 - 175
         a1 = smooth(t / 0.25) * out
         e_a = smooth((t - 0.45) / 0.4) * out
+        hit = 0.0
+        if A.slam:
+            hit = (1 - min(1.0, t / 0.22)) ** 3  # 1 on the beat, 0 by 0.22 s
+            s = 1.0 + 0.16 * hit
+            a1 = out
+            e_a = smooth((t - 0.2) / 0.25) * out
         bx = cx - eyebrow.width / 2 - 34
         d = ImageDraw.Draw(im)
         if e_a > 0:
@@ -115,11 +124,11 @@ def card_logo(n):
             im.paste(bar, (int(bx - 30), int(top - 92)), bar)
             put(im, eyebrow, cx + 10, top - 85, e_a)
         ph = math.sin(t * 2 * math.pi / 3.5)
-        gx, gy = 12 + 6 * ph, 4 - 6 * ph
+        gx, gy = (12 + 6 * ph) * (1 + 4 * hit), (4 - 6 * ph) * (1 + 4 * hit)
         put(im, ghost, cx + gx * s, top + 32 + gy * s, a1 * 0.9, s)
         put(im, drunk, cx, top + 32, a1, s)
         put(im, nascar, cx + 6, top + 32 + 196 * s, a1, s)
-        put(im, url, cx, top + 32 + 196 * s + 175, smooth((t - 0.9) / 0.5) * out)
+        put(im, url, cx, top + 32 + 196 * s + 175, smooth((t - (0.45 if A.slam else 0.9)) / (0.3 if A.slam else 0.5)) * out)
         im.save(os.path.join(OUT, 'logo', f'{i + 1:05d}.jpg'), quality=95)
 
 
