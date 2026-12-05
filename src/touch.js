@@ -176,6 +176,11 @@ export class TouchControls {
   }
 
   // ------------------------------------------------------------------ looking, aiming
+  // Whether a finger is on FIRE (the machine gun keeps firing while one is).
+  get firing() {
+    for (const f of this.fingers.values()) if (f.fire) return true;
+    return false;
+  }
   lookDown(t, fire) {
     // One finger looks; FIRE can always aim as well while it's held.
     if (!fire && this.lookId != null) return;

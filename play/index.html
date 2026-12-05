@@ -183,6 +183,13 @@
     #foot-mag { font: italic 900 38px/1 var(--font); }
     #foot .ft-ammo small { font: 700 16px var(--font); opacity: 0.6; }
     #foot-reload { margin-left: auto; font: 800 12px var(--font); letter-spacing: 0.14em; color: var(--amber); animation: blink 0.5s steps(2) infinite; }
+    #foot .ft-ammo .ic-mg, #foot .ft-ammo.mg .ic-pistol { display: none; }
+    #foot .ft-ammo.mg .ic-mg { display: block; }
+    #foot .ft-mg { display: flex; align-items: center; gap: 5px; margin-top: 9px; }
+    #foot .ft-mg span { margin-right: auto; font: 700 10px var(--font); letter-spacing: 0.2em; opacity: 0.65; }
+    #foot .ft-mg i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.5); transition: background 0.2s, border-color 0.2s; }
+    #foot .ft-mg i.on { background: var(--amber); border-color: var(--amber); }
+    #foot .ft-mg.on span { color: var(--amber); opacity: 1; }
     #reticle { --gap: 10px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
     #reticle i { position: absolute; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.55); }
     #reticle i:nth-child(1) { width: 2px; height: 9px; left: -1px; top: calc(-1 * var(--gap) - 9px); }
@@ -459,6 +466,7 @@
     body.touch #speedo, body.touch #foot { right: auto; left: 50%; bottom: calc(4px + var(--sb)); transform: translateX(-50%) scale(var(--hs)); transform-origin: 50% 100%; }
     body.touch #limit { right: auto; left: calc(50% + 6px + 90px * var(--hs)); bottom: calc(6px + var(--sb)); transform: scale(var(--hs)); transform-origin: 0 100%; }
     body.touch #talk { bottom: calc(14px + var(--sb) + 118px * var(--hs)); width: min(560px, 50vw); }
+    body.touch #hud.on-foot ~ #talk { bottom: calc(14px + var(--sb) + 134px * var(--hs)); } /* clear of the on-foot panel's machine gun row */
     body.touch .m-keys { display: none; }
     .c-touch { display: none; }
     body.touch .c-touch { display: block; }
@@ -576,7 +584,8 @@
     <div id="foot" class="panel ok" role="status" aria-label="On foot">
       <div class="ft-top"><span class="label">YOU</span><span id="foot-state">Unhurt</span></div>
       <div id="foot-bar"><div id="foot-fill"></div></div>
-      <div class="ft-ammo"><svg viewBox="0 0 40 24" aria-hidden="true"><path d="M2 5h30l4 3v4H22l-2 2h-3l-1 8H8l2-10H2z" /></svg><b id="foot-mag">12</b><small>/ 12</small><span id="foot-reload" class="hidden">RELOADING</span></div>
+      <div class="ft-ammo" id="foot-ammo"><svg class="ic-pistol" viewBox="0 0 40 24" aria-hidden="true"><path d="M2 5h30l4 3v4H22l-2 2h-3l-1 8H8l2-10H2z" /></svg><svg class="ic-mg" viewBox="0 0 40 24" aria-hidden="true"><path d="M0 5h2v1h6V4h2V3h2v1h17V3h1v1h2v2.5h7V9h-7v2h-8.5l1.5 12h-3.5L20 11h-3l-1 7h-4l1-7H8V8H2v5H0z" /></svg><b id="foot-mag">20</b><small id="foot-cap">/ 20</small><span id="foot-reload" class="hidden">RELOADING</span></div>
+      <div class="ft-mg" id="foot-mg" aria-label="Machine gun: officers down"><span>MACHINE GUN</span><i></i><i></i><i></i><i></i><i></i></div>
     </div>
     <div id="reticle" class="hidden"><i></i><i></i><i></i><i></i><b></b><em></em></div>
     <div id="act" class="hidden"><kbd>F</kbd><span id="act-text">Get out</span></div>

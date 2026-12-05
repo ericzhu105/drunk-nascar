@@ -65,7 +65,16 @@ const EXIT_WAIT = 3, EXIT_HOLD = 1.5;
 // EXIT_TIP s when you can get out, EXIT_TIPS times a run, and F works whenever a cop is
 // watching. A phone keeps its Get out button (its only way out), quiet once the tip is over.
 const EXIT_TIP = 4, EXIT_TIPS = 2;
-const MAG = 12, RELOAD = 1.6, FIRE_GAP = 0.12; // semi-automatic: as fast as you click
+// Your guns (Eric, 2026-12-04: "make the magazine longer and after 5 kills it should
+// unlock a machine gun"). The pistol is semi-automatic, as fast as you click. Put
+// KILLS_FOR_MG officers down in a run (a police car's driver taken out counts too) and a
+// machine gun takes its place until the run ends: it fires while the button is held,
+// with a longer magazine, more spread and a lighter kick per round. gap: seconds
+// between rounds; bloom: spread added per round, up to bloomMax; kick: how far a round
+// throws the view up.
+const PISTOL = { kind: 'pistol', mag: 20, reload: 1.6, gap: 0.12, auto: false, bloom: 0.0045, bloomMax: 0.016, kick: 0.034 };
+const MG = { kind: 'mg', mag: 40, reload: 2.2, gap: 0.09, auto: true, bloom: 0.0028, bloomMax: 0.024, kick: 0.016 };
+const KILLS_FOR_MG = 5;
 const JUMP_V = 3.6, GRAV = 13; // a jump about half a metre high
 const FOV_HIP = 62, FOV_ADS = 38;
 const COP_MAG = 15, COP_RELOAD = 2.3;
@@ -189,7 +198,53 @@ function pistol(P) {
   g.userData.muzzle = muzzle;
   g.userData.slide = slide;
   g.userData.boxes = boxes;
+  g.userData.kind = 'pistol';
   dressGun(g, P.real ? GUN_FIT.real : GUN_FIT.built);
+  g.rotation.x = Math.PI / 2;
+  g.position.set(0, -P.d.hand * 0.55, 0.012);
+  P.j.haR.add(g);
+  return g;
+}
+
+// The machine gun: a compact one, held like the pistol (grip in the right hand, the left
+// hand round it), built from boxes in the pistol group's frame (barrel along +z, top
+// +y, the grip where the Service Pistol's grip sits): a long receiver and barrel, a
+// straight magazine ahead of the trigger guard, a wire stock, sights, and a bolt handle
+// that snaps back with each round (the "slide").
+function machineGun(P) {
+  const M = mats();
+  const g = new THREE.Group();
+  const part = (geo, m, x, y, z, rx = 0, to = g) => {
+    const b = new THREE.Mesh(geo, m);
+    b.position.set(x, y, z);
+    b.rotation.x = rx;
+    b.castShadow = true;
+    to.add(b);
+    return b;
+  };
+  const box = (w, h, d, m, x, y, z, rx, to) => part(new THREE.BoxGeometry(w, h, d), m, x, y, z, rx, to);
+  const rod = (r, len, m, x, y, z) => part(new THREE.CylinderGeometry(r, r, len, 12), m, x, y, z, Math.PI / 2);
+  box(0.046, 0.062, 0.32, M.metal, 0, 0.085, 0.04); // receiver, z -0.12..0.20
+  box(0.05, 0.034, 0.11, M.grip, 0, 0.052, 0.15); // handguard under the front
+  rod(0.012, 0.1, M.metal, 0, 0.09, 0.25); // barrel, to z 0.30
+  rod(0.016, 0.03, M.metal, 0, 0.09, 0.29); // muzzle
+  box(0.034, 0.11, 0.05, M.grip, 0, 0.02, -0.05, 0.3); // grip
+  box(0.028, 0.16, 0.04, M.metal, 0, -0.03, 0.045, -0.12); // magazine, raked forward
+  box(0.006, 0.006, 0.05, M.metal, 0, 0.015, -0.01); // trigger guard
+  box(0.006, 0.02, 0.006, M.metal, 0, 0.035, -0.012); // trigger
+  box(0.016, 0.022, 0.012, M.metal, 0, 0.124, 0.18); // front sight
+  box(0.024, 0.018, 0.016, M.metal, 0, 0.122, -0.09); // rear sight
+  // Wire stock: two rods back from the receiver and a butt plate.
+  box(0.008, 0.008, 0.13, M.metal, 0.016, 0.075, -0.185);
+  box(0.008, 0.008, 0.13, M.metal, -0.016, 0.075, -0.185);
+  box(0.04, 0.09, 0.014, M.grip, 0, 0.06, -0.25);
+  const slide = new THREE.Group(); // the bolt handle
+  g.add(slide);
+  box(0.03, 0.012, 0.014, M.metal, 0.03, 0.1, 0.06, 0, slide);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 0.09, 0.305);
+  g.add(muzzle);
+  Object.assign(g.userData, { muzzle, slide, kind: 'mg' });
   g.rotation.x = Math.PI / 2;
   g.position.set(0, -P.d.hand * 0.55, 0.012);
   P.j.haR.add(g);
@@ -533,7 +588,8 @@ export class Shootout {
     this.cops = []; // officers on foot
     this.pool = [];
     this.built = 0;
-    this.me = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, air: false, land: 0, speed: 0, hp: MY_HP, mag: MAG, ph: 0, run: false, crouch: 0 };
+    this.me = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, air: false, land: 0, speed: 0, hp: MY_HP, mag: PISTOL.mag, ph: 0, run: false, crouch: 0 };
+    this.guns = {}; // your pistol and machine gun, each made the first time it's needed (arm)
     this.tg = { x: 0, z: 0, vx: 0, vz: 0, speed: 0 }; // what the police cars drive at while you're on foot
     this.fx = new GunFx(game.scene);
     loadGun();
@@ -545,7 +601,8 @@ export class Shootout {
     this.over = null; // the officer under the crosshair
     Object.assign(this, { kickP: 0, kickY: 0, bloom: 0, spreadNow: 0, markT: 0, markKill: false, camR: 1 });
     const $ = (id) => document.getElementById(id);
-    this.el = { hud: $('hud'), foot: $('foot'), state: $('foot-state'), fill: $('foot-fill'), mag: $('foot-mag'), reload: $('foot-reload'), ret: $('reticle'), act: $('act'), actText: $('act-text'), keys: $('keys') };
+    this.el = { hud: $('hud'), foot: $('foot'), state: $('foot-state'), fill: $('foot-fill'), mag: $('foot-mag'), cap: $('foot-cap'), ammo: $('foot-ammo'), mgRow: $('foot-mg'), reload: $('foot-reload'), ret: $('reticle'), act: $('act'), actText: $('act-text'), keys: $('keys') };
+    this.el.pips = this.el.mgRow ? [...this.el.mgRow.querySelectorAll('i')] : [];
     this.keysText = this.el.keys ? this.el.keys.innerHTML : '';
     this.reset();
   }
@@ -558,17 +615,23 @@ export class Shootout {
       if (this.P.root.parent) this.P.root.parent.remove(this.P.root);
       this.P.scripted = false;
     }
-    if (this.gun) this.gun.visible = false;
+    for (const k in this.guns) this.guns[k].visible = false;
     if (this.dropped) this.dropped.removeFromParent();
-    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0, seenT: 0, tips: 0, tipT: 0, couldExit: false });
+    // kills and mg last the whole run (getting back in the car keeps them).
+    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, kills: 0, mg: false, hudW: '', reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0, seenT: 0, tips: 0, tipT: 0, couldExit: false });
     this.me.hp = MY_HP;
-    this.me.mag = MAG;
+    this.me.mag = PISTOL.mag;
     this.me.crouch = 0;
     this.me.air = false;
     this.g.input?.unlockPointer?.();
     this.fx.clear();
     this.showHud(false);
     this.prompt('');
+  }
+
+  // The gun you have: the pistol, or the machine gun once it's unlocked.
+  get W() {
+    return this.mg ? MG : PISTOL;
   }
 
   say(text) {
@@ -756,23 +819,25 @@ export class Shootout {
   }
 
   // A shot leaves a gun: flash, light, tracer, brass, recoil, sound.
-  shot(gun, m, d, H, dist) {
+  shot(gun, m, d, H, dist, auto = false) {
     this.fx.flash(m);
     this.fx.tracer(m, _v3.set(H.x, H.y, H.z));
     this.fx.eject(m, d);
     this.impact(H, d);
-    this.g.audio.gunshot(1, dist);
+    this.g.audio.gunshot(1, dist, auto);
     gun.userData.slideT = 0.07;
   }
 
   // A shot goes where the crosshair is: from the muzzle to the point the middle of the
   // screen is on, bent by the spread. Recoil kicks the view up; it settles back.
   fire() {
-    const me = this.me, g = this.g;
+    const me = this.me, g = this.g, W = this.W;
     if (this.reloadT > 0 || this.fireT > 0 || this.phase !== 'foot' || me.hp <= 0) return;
     if (me.mag <= 0) return this.reload();
     me.mag--;
-    this.fireT = FIRE_GAP;
+    // Held down, the machine gun keeps a steady rate: whatever this frame overshot the
+    // gap by comes off the next one (a long pause doesn't bank any).
+    this.fireT = W.gap + (this.fireT > -0.05 ? this.fireT : 0);
     this.lastShot = g.time;
     this.aim = Math.max(this.aim, 0.85);
     const T = this.aimRay();
@@ -783,10 +848,10 @@ export class Shootout {
     d.normalize();
     this.spread(d, this.spreadNow);
     const H = this.cast(m.x, m.y, m.z, d.x, d.y, d.z, 150, me, { mine: false });
-    this.shot(this.gun, m, d, H, 0);
+    this.shot(this.gun, m, d, H, 0, W.auto);
     this.recoil = 1;
-    this.bloom = Math.min(0.016, this.bloom + 0.0045);
-    this.kickP += rand(0.028, 0.04) * (1 - 0.3 * me.crouch);
+    this.bloom = Math.min(W.bloomMax, this.bloom + W.bloom);
+    this.kickP += W.kick * rand(0.82, 1.18) * (1 - 0.3 * me.crouch);
     this.kickY += gauss() * 0.008;
     this.camKick = (this.camKick || 0) + 0.006;
     if (H.kind === 'body' && H.who !== me) {
@@ -834,6 +899,7 @@ export class Shootout {
     if (!this.markKill) return;
     g.city.unitDown(u);
     g.hud.message('UNIT DOWN', 'That car is out of the chase.', 1.8, 'police');
+    this.kill(); // after the message, so an unlock shows over it
   }
 
   makeThreat(why) {
@@ -844,9 +910,45 @@ export class Shootout {
   }
 
   reload() {
-    if (this.reloadT > 0 || this.me.mag === MAG) return;
-    this.reloadT = RELOAD;
-    this.g.audio.reload();
+    const W = this.W;
+    if (this.reloadT > 0 || this.me.mag === W.mag) return;
+    this.reloadT = W.reload;
+    this.g.audio.reload(W.reload);
+  }
+
+  // One more down: an officer, or a police car's driver. The KILLS_FOR_MG-th of a run
+  // unlocks the machine gun, loaded, straight into your hands if you're out of the car.
+  kill() {
+    this.kills++;
+    if (this.mg || this.kills < KILLS_FOR_MG) return;
+    const g = this.g;
+    this.mg = true;
+    this.reloadT = 0;
+    this.me.mag = MG.mag;
+    if (this.active) {
+      this.arm();
+      this.showHud(true); // "Hold click to shoot"
+    }
+    g.hud.message('MACHINE GUN UNLOCKED', g.input.touch ? 'Hold FIRE to keep shooting.' : 'Hold the mouse button to keep shooting.', 3, 'amber');
+    g.audio.reload(0.9); // racking it
+    g.audio.chime();
+  }
+
+  // The gun in your hand: the pistol, or the machine gun once it's unlocked. Each is made
+  // the first time it's needed and kept (for this body); the one not in use is hidden.
+  arm() {
+    const P = this.P, kind = this.W.kind;
+    if (this.gunOwner !== P) {
+      for (const k in this.guns) this.guns[k].removeFromParent();
+      this.guns = {};
+      this.gunOwner = P;
+    }
+    const gun = (this.guns[kind] ||= (kind === 'mg' ? machineGun : pistol)(P));
+    if (this.gun && this.gun !== gun) {
+      gun.visible = this.gun.visible;
+      this.gun.visible = false;
+    }
+    this.gun = gun;
   }
 
   // Officers wear vests: rounds to the chest knock them back but don't put them down
@@ -867,6 +969,7 @@ export class Shootout {
     o.fallSide = Math.random() < 0.5 ? -1 : 1;
     o.yaw = Math.atan2(-d.x, -d.z); // falls away from the shot
     this.downed++;
+    this.kill();
     const c = o.cop;
     if (c && c.crew && c.crew.every((k) => k.hp <= 0)) c.state = 'abandoned'; // the car stays, lights on
     if (this.cops.some((k) => k.hp > 0)) this.say(this.line('down'));
@@ -930,8 +1033,14 @@ export class Shootout {
     g.input.unlockPointer?.();
     {
       this.gun.visible = false;
+      // Whichever gun you had goes down on the road.
+      const kind = this.W.kind;
+      if (this.dropped && this.dropped.userData.kind !== kind) {
+        this.dropped.removeFromParent();
+        this.dropped = null;
+      }
       const gun = (this.dropped ||= (() => {
-        const p = pistol(this.P);
+        const p = (kind === 'mg' ? machineGun : pistol)(this.P);
         p.removeFromParent();
         return p;
       })());
@@ -974,11 +1083,7 @@ export class Shootout {
     P.root.visible = true;
     if (P.bottle) P.bottle.visible = false;
     setCockpitView(car.mesh, false);
-    if (!this.gun || this.gunOwner !== P) {
-      if (this.gun) this.gun.removeFromParent();
-      this.gun = pistol(P);
-      this.gunOwner = P;
-    }
+    this.arm();
     this.gun.visible = false;
     const dy = SEATS.driver.hipY - P.d.leg;
     this.inKeys = [[0, DOOR.x, DOOR.z, 0, 0, 0, -Math.PI / 2], [0.3, 1.22, -0.3, -0.04, 0.15, 0.32, -Math.PI / 2], [0.62, 0.85, -0.3, dy + 0.14, 0.6, 0.5, -0.8], [1, SEATS.driver.x, SEATS.driver.z, dy, 1, -0.12, 0]];
@@ -1054,7 +1159,7 @@ export class Shootout {
     const live = g.mode === 'sim' || g.mode === 'drive';
     this.fireT -= dt;
     this.markT = Math.max(0, this.markT - dt);
-    if (this.reloadT > 0 && (this.reloadT -= dt) <= 0) this.me.mag = MAG;
+    if (this.reloadT > 0 && (this.reloadT -= dt) <= 0) this.me.mag = this.W.mag;
 
     if (!this.active) {
       const p = g.player;
@@ -1246,9 +1351,10 @@ export class Shootout {
     me.land = Math.max(0, me.land - dt * 4);
 
     // Aim: right mouse zooms in; the gun comes up for that and for a moment after each
-    // shot. A left click fires where the crosshair is.
+    // shot. A left click fires where the crosshair is; the machine gun keeps firing while
+    // the button (or FIRE on a phone) is held.
     this.ads += ((zoom ? 1 : 0) - this.ads) * Math.min(1, dt * 12);
-    if (inp.look.fire) this.fire();
+    if (inp.look.fire || (this.W.auto && ((inp.look.held & 1) || inp.touch?.firing))) this.fire();
     const raised = zoom || g.time - (this.lastShot ?? -9) < 1.6;
     const want = raised ? 1 : this.reloadT > 0 ? 0.35 : 0;
     this.aim += (want - this.aim) * Math.min(1, dt * 9);
@@ -1577,7 +1683,7 @@ export class Shootout {
     if (!e.hud) return;
     e.hud.classList.toggle('on-foot', on);
     if (e.ret) e.ret.classList.toggle('hidden', !on);
-    if (e.keys) e.keys.innerHTML = on ? 'Mouse aim &nbsp;·&nbsp; Click shoot &nbsp;·&nbsp; Right mouse zoom &nbsp;·&nbsp; WASD move &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; C crouch &nbsp;·&nbsp; R reload &nbsp;·&nbsp; G give up &nbsp;·&nbsp; F at your door to get in' : this.keysText;
+    if (e.keys) e.keys.innerHTML = on ? `Mouse aim &nbsp;·&nbsp; ${this.mg ? 'Hold click to shoot' : 'Click shoot'} &nbsp;·&nbsp; Right mouse zoom &nbsp;·&nbsp; WASD move &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; C crouch &nbsp;·&nbsp; R reload &nbsp;·&nbsp; G give up &nbsp;·&nbsp; F at your door to get in` : this.keysText;
   }
 
   // text '' hides it. quiet: a phone's Get out button once its tip is over (there, but not
@@ -1604,6 +1710,16 @@ export class Shootout {
     e.foot.className = 'panel ' + (hp >= 85 ? 'ok' : hp >= 55 ? 'warn' : 'bad');
     e.mag.textContent = String(me.mag);
     e.reload.classList.toggle('hidden', !(this.reloadT > 0));
+    // Which gun, and how far to the machine gun: a pip for each one down, all amber once
+    // it's yours. Only touched when it changes.
+    const w = `${this.mg}|${Math.min(this.kills, KILLS_FOR_MG)}`;
+    if (this.hudW !== w) {
+      this.hudW = w;
+      if (e.cap) e.cap.textContent = '/ ' + this.W.mag;
+      if (e.ammo) e.ammo.classList.toggle('mg', this.mg);
+      if (e.mgRow) e.mgRow.classList.toggle('on', this.mg);
+      e.pips.forEach((p, i) => p.classList.toggle('on', this.mg || i < this.kills));
+    }
     // Crosshair, fixed in the middle: the gap is the spread, red over an officer, and a
     // hit marker when a round connects.
     const r = e.ret;

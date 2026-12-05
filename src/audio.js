@@ -258,11 +258,12 @@ export class Audio {
     src.stop(t + 1.2);
   }
   // A pistol shot: a sharp crack of noise, a low thump, and a slap back off the
-  // buildings. Farther away is quieter and duller.
-  gunshot(vol = 1, dist = 0) {
+  // buildings. Farther away is quieter and duller. auto: a machine-gun round, shorter and
+  // with less slap back, so a burst stays a rattle rather than a roar.
+  gunshot(vol = 1, dist = 0, auto = false) {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;
-    const v = (Math.min(1, vol) * 0.95) / (1 + dist / 22);
+    const v = (Math.min(1, vol) * (auto ? 0.8 : 0.95)) / (1 + dist / 22);
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const f = ctx.createBiquadFilter();
@@ -271,24 +272,24 @@ export class Audio {
     const g = ctx.createGain();
     g.gain.setValueAtTime(v, t);
     g.gain.exponentialRampToValueAtTime(v * 0.25, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22 + dist * 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (auto ? 0.12 : 0.22) + dist * 0.004);
     src.connect(f).connect(g).connect(this.master);
     src.start(t, Math.random() * 1.5);
     src.stop(t + 0.6);
     const o = ctx.createOscillator();
     o.type = 'sine';
-    o.frequency.setValueAtTime(160, t);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    o.frequency.setValueAtTime(auto ? 200 : 160, t);
+    o.frequency.exponentialRampToValueAtTime(auto ? 55 : 42, t + (auto ? 0.09 : 0.14));
     const og = ctx.createGain();
     og.gain.setValueAtTime(v * 0.9, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    og.gain.exponentialRampToValueAtTime(0.001, t + (auto ? 0.11 : 0.18));
     o.connect(og).connect(this.master);
     o.start(t);
     o.stop(t + 0.2);
     const echo = ctx.createDelay(0.5);
     echo.delayTime.value = 0.08 + Math.random() * 0.07;
     const eg = ctx.createGain();
-    eg.gain.value = 0.3;
+    eg.gain.value = auto ? 0.14 : 0.3;
     g.connect(echo).connect(eg).connect(this.master);
   }
   // Your round connected: a short dry tick, brighter when it put them down.
@@ -355,12 +356,12 @@ export class Audio {
     o.start(t);
     o.stop(t + 3.3);
   }
-  // Magazine out, magazine in, slide.
-  reload() {
+  // Magazine out, magazine in, slide, spread over len seconds (the pistol's is 1.6).
+  reload(len = 1.6) {
     if (!this.ctx) return;
-    const ctx = this.ctx, t0 = ctx.currentTime;
+    const ctx = this.ctx, t0 = ctx.currentTime, k = len / 1.6;
     for (const [at, fr, v] of [[0.05, 2400, 0.25], [0.85, 1800, 0.35], [1.25, 3200, 0.3]]) {
-      const t = t0 + at;
+      const t = t0 + at * k;
       const src = ctx.createBufferSource();
       src.buffer = this.noise;
       const f = ctx.createBiquadFilter();
