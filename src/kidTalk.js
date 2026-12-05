@@ -23,13 +23,9 @@ const MOOD = { start: 0, idle: 0, near: 0, swig: 1, drunk: 1, fast: 1, hit: 2, t
 const COLOR = Object.fromEntries(KIDS.map((k) => [k.name, k.tie || '#7fe0a0']));
 
 // "Dad, stop!": now and then (the first about 10 s in, then 45 s apart, three times a run
-// at most, so it doesn't nag; Eric, 2026-12-04: "make the fact appear faster") one of
-// them begs him to stop, and a moment later the other says something true about drunk
-// driving, which shows on screen with its source (Hud.fact). LEVELS come as the BAC
-// meter passes that level; the rest go in order, carrying on from one run to the next.
-// Figures are from NHTSA's drunk-driving page (2024 data) and CDC's child passenger
-// page, checked December 2026. (The "1 in 4 children killed" one was too sad: Eric.)
-// {other} is the kid who just begged.
+// at most, so it doesn't nag) one of them begs him to stop. When the BAC meter has just
+// passed a LEVEL, the other one says so a moment later. (They used to follow up with a
+// fact about drunk driving on screen: Eric, 2026-12-04, "remove the facts".)
 const PLEAS = [
   "Dad, stop! Drunk driving isn't safe!",
   'Daddy, please stop drinking! You could crash!',
@@ -38,29 +34,17 @@ const PLEAS = [
   'You promised you would never drink and drive!',
 ];
 const LEVELS = [
-  { at: 0.08, say: "You're too drunk to drive. That's against the law!", fact: 'Driving at 0.08 BAC or higher is illegal in every US state. In Utah the limit is 0.05.', src: 'NHTSA' },
-  { at: 0.15, say: "You can't even drive straight anymore!", fact: 'At 0.15 BAC: substantial impairment in vehicle control, in attention to driving, and in taking in what you see and hear.', src: 'NHTSA' },
-];
-const FACTS = [
-  { say: 'My teacher said drunk driving kills somebody every 44 minutes!', fact: 'About 32 people die in drunk-driving crashes in the US every day: one every 44 minutes.', src: 'NHTSA, 2024' },
-  { say: 'Even a little drink makes it hard to steer. My teacher said.', fact: 'Even at 0.05 BAC, under the legal limit, drivers lose coordination, have trouble steering and react slower to emergencies.', src: 'NHTSA' },
-  { say: '{other}, keep your seatbelt on!', fact: 'Of children killed riding with a drunk driver, half were not buckled up. With drivers who had not been drinking: 36%.', src: 'CDC' },
-  { say: 'People die even when the driver only had a little bit!', fact: 'In 2024, 2,028 people died in crashes where a driver had a BAC of 0.01 to 0.07, under the legal limit.', src: 'NHTSA' },
-  { say: 'Almost a third of car crash deaths are drunk drivers!', fact: 'About 30% of all US traffic deaths involve drunk drivers.', src: 'NHTSA' },
-  { say: 'You keep going over the lines!', fact: 'At 0.10 BAC drivers struggle to stay in their lane and to brake in time.', src: 'NHTSA' },
-  { say: 'A DUI costs like ten thousand dollars!', fact: 'A first DUI can cost upwards of $10,000 in fines and legal fees.', src: 'NHTSA' },
-  { say: 'You could go to jail for driving drunk with us in the car!', fact: 'Most US states add extra penalties for a DUI with a child in the car.', src: '' },
-  { say: "Coffee won't fix it, Dad. Only time does.", fact: "Only time sobers you up. Coffee, food and cold showers don't lower your BAC.", src: '' },
+  { at: 0.08, say: "You're too drunk to drive. That's against the law!" },
+  { at: 0.15, say: "You can't even drive straight anymore!" },
 ];
 // Seconds between one "Dad, stop" and the next (a new BAC level can come sooner),
-// from the plea to the fact, and how many a run.
-const FACT_GAP = 45, LEVEL_GAP = 30, FACT_DELAY = 1.8, MAX_FACTS = 3;
+// from the plea to the other one's reply, and how many a run.
+const PLEA_GAP = 45, LEVEL_GAP = 30, REPLY_DELAY = 1.8, MAX_PLEAS = 3;
 
 export class KidTalk {
   constructor(hud) {
     this.hud = hud;
-    this.factI = 0; // these two carry on across runs, so a replay brings new facts
-    this.pleaI = 0;
+    this.pleaI = 0; // carries on across runs, so a replay starts with a new plea
     this.reset();
   }
   reset() {
@@ -70,11 +54,10 @@ export class KidTalk {
     this.mood = 0;
     this.moodT = 0;
     this.once = new Set();
-    this.factT = FACT_GAP - 8; // the first "Dad, stop" comes with the shot about 10 s in
-    this.facts = 0; // said this run
+    this.pleaT = PLEA_GAP - 8; // the first "Dad, stop" comes with the shot about 10 s in
+    this.pleas = 0; // said this run
     this.levels = new Set(); // BAC levels they've told him about this run
-    this.then = null; // the fact half of a "Dad, stop", waiting to be said
-    this.hud.fact('');
+    this.then = null; // the other one's reply, waiting to be said
   }
   // force: talk over whatever they were saying (a crash). once: only the first time.
   say(ev, { force = false, once = false } = {}) {
@@ -96,21 +79,19 @@ export class KidTalk {
     this.mood = Math.max(this.mood, mood);
     this.moodT = 7;
   }
-  // Called with each shot. If it's time, one of them begs him to stop and the other
-  // follows with a fact; returns whether they did.
-  fact(bac) {
+  // Called with each shot. If it's time, one of them begs him to stop (and if the BAC
+  // just passed a level, the other one says so); returns whether they did.
+  plead(bac) {
     const crossed = LEVELS.filter((l) => bac >= l.at && !this.levels.has(l.at));
-    if (this.facts >= MAX_FACTS || this.then || this.cool > 0 || this.factT < (crossed.length ? LEVEL_GAP : FACT_GAP)) return false;
-    let f;
-    if (crossed.length) {
-      for (const l of crossed) this.levels.add(l.at);
-      f = crossed[crossed.length - 1];
-    } else f = FACTS[this.factI++ % FACTS.length];
+    if (this.pleas >= MAX_PLEAS || this.then || this.cool > 0 || this.pleaT < (crossed.length ? LEVEL_GAP : PLEA_GAP)) return false;
     const a = Math.random() < 0.5 ? 'Mia' : 'Leo', b = a === 'Mia' ? 'Leo' : 'Mia';
     this.line(a, PLEAS[this.pleaI++ % PLEAS.length], 1);
-    this.then = { t: FACT_DELAY, who: b, text: f.say.replace('{other}', a), f, mood: 1 };
-    this.factT = 0;
-    this.facts++;
+    if (crossed.length) {
+      for (const l of crossed) this.levels.add(l.at);
+      this.then = { t: REPLY_DELAY, who: b, text: crossed[crossed.length - 1].say, mood: 1 };
+    }
+    this.pleaT = 0;
+    this.pleas++;
     return true;
   }
   // A question and the other one's answer, once a run.
@@ -118,7 +99,7 @@ export class KidTalk {
     if (this.once.has(ev) || this.cool > 0 || this.then) return false;
     const [[a, q], [b, r]] = LINES[ev];
     this.line(a, q, MOOD[ev]);
-    this.then = { t: 2.4, who: b, text: r, f: null, mood: MOOD[ev] };
+    this.then = { t: 2.4, who: b, text: r, mood: MOOD[ev] };
     this.once.add(ev);
     return true;
   }
@@ -126,12 +107,11 @@ export class KidTalk {
   update(dt, base) {
     this.cool -= dt;
     this.idle -= dt;
-    this.factT += dt;
+    this.pleaT += dt;
     if (this.then && (this.then.t -= dt) <= 0) {
-      const { who, text, f, mood } = this.then;
+      const { who, text, mood } = this.then;
       this.then = null;
       this.line(who, text, mood);
-      if (f) this.hud.fact(f.fact, f.src);
     }
     if ((this.moodT -= dt) <= 0 && this.mood > base) {
       this.mood--;
