@@ -12,6 +12,10 @@ export function isTouchDevice() {
 }
 
 const DEAD = 0.07; // stick dead zone, as a fraction of its reach
+// Steering is soft in the middle: half way across is a quarter of the lock, so a small
+// thumb movement is a small correction, and the edge is full lock (Eric, 2026-12-04:
+// "make the steering less sensitive on phone"). Walking is closer to straight.
+const STEER_CURVE = 1.8, WALK_CURVE = 1.2;
 const LOOK = 1.15; // a finger dragged this many px turns the view as far as 1 px of mouse
 const AIM = 0.8; // and on foot, a little finer for aiming
 
@@ -117,13 +121,14 @@ export class TouchControls {
     if (this.stickId != null) return;
     this.stickId = t.identifier;
     this.fingers.set(t.identifier, { kind: 'stick' });
-    // The stick comes to the thumb, kept clear of the screen's edges.
+    // The stick is measured from exactly where the thumb lands, so landing never turns
+    // the wheel; its ring is drawn there, kept on the screen.
     const r = this.reach();
-    const box = this.base.getBoundingClientRect(), half = box.width / 2;
-    this.ox = clamp(t.clientX, half + 6, innerWidth - half - 6);
-    this.oy = clamp(t.clientY, half + 6, innerHeight - half - 6);
-    this.base.style.left = this.ox - half + 'px';
-    this.base.style.top = this.oy - half + 'px';
+    const half = this.base.getBoundingClientRect().width / 2;
+    this.ox = t.clientX;
+    this.oy = t.clientY;
+    this.base.style.left = clamp(this.ox, half + 6, innerWidth - half - 6) - half + 'px';
+    this.base.style.top = clamp(this.oy, half + 6, innerHeight - half - 6) - half + 'px';
     this.base.style.bottom = 'auto';
     this.base.classList.add('on');
     this.r = r;
@@ -138,21 +143,21 @@ export class TouchControls {
       dy *= r / d;
     }
     this.knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-    const shape = (v) => {
+    const shape = (v, p) => {
       const a = Math.abs(v);
-      return a < DEAD ? 0 : Math.sign(v) * Math.pow((a - DEAD) / (1 - DEAD), 1.2);
+      return a < DEAD ? 0 : Math.sign(v) * Math.pow((a - DEAD) / (1 - DEAD), p);
     };
     if (foot) {
       this.moveOn = true;
       const m = Math.min(1, d / r);
-      const k = m < DEAD ? 0 : shape(m) / m;
+      const k = m < DEAD ? 0 : shape(m, WALK_CURVE) / m;
       this.move.x = (dx / r) * k;
       this.move.y = (-dy / r) * k;
       this.move.run = m > 0.97;
       this.base.classList.toggle('run', this.move.run);
     } else {
       this.steerOn = true;
-      this.steer = -shape(dx / r);
+      this.steer = -shape(dx / r, STEER_CURVE);
     }
   }
   stickUp() {
@@ -165,8 +170,9 @@ export class TouchControls {
     this.base.style.left = this.base.style.top = this.base.style.bottom = '';
     this.knob.style.transform = '';
   }
+  // How far the thumb moves for full lock (to the ring), or to walk flat out.
   reach() {
-    return this.base.getBoundingClientRect().width * 0.42;
+    return this.base.getBoundingClientRect().width * (this.set === 'foot' ? 0.4 : 0.5);
   }
 
   // ------------------------------------------------------------------ looking, aiming

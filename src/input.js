@@ -96,7 +96,7 @@ export class Input {
     const k = this.keys;
     const left = k.has('KeyA') || k.has('ArrowLeft');
     const right = k.has('KeyD') || k.has('ArrowRight');
-    // A thumb on the touch stick steers directly (it's already analog).
+    // A thumb on the touch stick steers directly (it's already analog), lightly smoothed.
     const T = this.touch && this.touch.steerOn ? this.touch : null;
     const want = T ? T.steer : (left ? 1 : 0) - (right ? 1 : 0);
     // Keys drive critically damped springs, so the wheel and pedals start gently,
@@ -114,7 +114,7 @@ export class Input {
     };
     // Gentle enough that a tap is a small correction and holding a key turns the
     // wheel in over about 0.6 s.
-    spring(S.steer, want, T ? 14 : want === 0 ? 8 : want * S.steer[0] < 0 ? 9.5 : 6);
+    spring(S.steer, want, T ? 10 : want === 0 ? 8 : want * S.steer[0] < 0 ? 9.5 : 6);
     const wantThr = k.has('KeyW') || k.has('ArrowUp') ? 1 : 0;
     const wantBrk = k.has('KeyS') || k.has('ArrowDown') ? 1 : 0;
     spring(S.thr, wantThr, wantThr ? 4.8 : 8.5);
