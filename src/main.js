@@ -116,6 +116,16 @@ const ui = {
     $('end-sub').textContent = d.sub;
     $('end-stats').innerHTML = d.stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
     $('end-fact').textContent = d.fact;
+    // The first-day-of-school photo (firstDay.js), developing as the flash fades.
+    const ph = $('end-photo');
+    ph.classList.toggle('hidden', !d.photo);
+    if (d.photo) {
+      $('end-photo-img').src = d.photo;
+      for (const el of [ph, e]) el.style.animation = 'none';
+      void ph.offsetWidth;
+      for (const el of [ph, e]) el.style.animation = '';
+    }
+    e.classList.toggle('snap', !!d.photo);
     $('name-entry').classList.add('hidden');
     const school = d.from === 'sim';
     e.querySelector('.card').classList.toggle('wide', school);
@@ -301,6 +311,7 @@ function frame(now) {
   game.update(dt);
   game.beforeRender(renderer);
   composer.render(dt);
+  game.afterRender(renderer);
   frames++;
   fpsT += dt;
   if (fpsT > 1) {

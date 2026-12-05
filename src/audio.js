@@ -389,6 +389,26 @@ export class Audio {
       o.stop(t + 0.55);
     }
   }
+  // A camera's shutter: ka-chick.
+  shutter() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    for (const [at, fr, v] of [[0, 3400, 0.55], [0.07, 2100, 0.45]]) {
+      const t = t0 + at;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = fr;
+      f.Q.value = 1.3;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+      src.connect(f).connect(g).connect(this.master);
+      src.start(t, Math.random());
+      src.stop(t + 0.06);
+    }
+  }
   // Level up: two soft rising sine notes, quiet enough not to step on the drive.
   chime() {
     if (!this.ctx) return;
