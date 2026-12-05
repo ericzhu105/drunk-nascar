@@ -60,6 +60,11 @@ export const EXIT_NEAR = 22; // a police car this close (m) and you can get out
 // and go EXIT_HOLD s after they lose you, so the prompt doesn't flicker (Eric,
 // 2026-12-04: "the f is annoying… should it have like 3 seconds before it starts appearing").
 const EXIT_WAIT = 3, EXIT_HOLD = 1.5;
+// And it's a tip, not a sign that stays up (Eric, 2026-12-04: "the f to get out on screen
+// all the time is kinda annoying… it should be more as an instructional"): it shows for
+// EXIT_TIP s when you can get out, EXIT_TIPS times a run, and F works whenever a cop is
+// watching. A phone keeps its Get out button (its only way out), quiet once the tip is over.
+const EXIT_TIP = 4, EXIT_TIPS = 2;
 const MAG = 12, RELOAD = 1.6, FIRE_GAP = 0.12; // semi-automatic: as fast as you click
 const JUMP_V = 3.6, GRAV = 13; // a jump about half a metre high
 const FOV_HIP = 62, FOV_ADS = 38;
@@ -555,7 +560,7 @@ export class Shootout {
     }
     if (this.gun) this.gun.visible = false;
     if (this.dropped) this.dropped.removeFromParent();
-    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0, seenT: 0 });
+    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0, seenT: 0, tips: 0, tipT: 0, couldExit: false });
     this.me.hp = MY_HP;
     this.me.mag = MAG;
     this.me.crouch = 0;
@@ -1060,6 +1065,13 @@ export class Shootout {
       const ok = live && this.mayExit();
       if (ok) this.seenT = this.copSees() ? Math.min(EXIT_WAIT + EXIT_HOLD, this.seenT + dt) : Math.max(0, this.seenT - dt);
       const can = ok && this.seenT >= EXIT_WAIT;
+      // The tip: EXIT_TIP s each time you can newly get out, EXIT_TIPS times a run.
+      if (can && !this.couldExit && this.tips < EXIT_TIPS) {
+        this.tips++;
+        this.tipT = EXIT_TIP;
+      }
+      this.couldExit = can;
+      this.tipT = can ? Math.max(0, this.tipT - dt) : 0;
       if (this.bail) {
         // F while moving: game.js stands on the brake; out as soon as it's slow enough.
         this.bail += dt;
@@ -1071,7 +1083,10 @@ export class Shootout {
         if (p.speed <= 2.5) this.exit();
         else this.bail = 1e-3;
       }
-      if (!this.active) this.prompt(can && !this.bail ? 'Get out' : '');
+      if (!this.active) {
+        const touch = !!inp.touch, up = can && !this.bail && (touch || this.tipT > 0);
+        this.prompt(up ? (touch ? 'Get out' : 'Get out · a cop can see you') : '', 'F', { quiet: touch && this.tipT <= 0, out: !touch && this.tipT < 0.45 });
+      }
     }
     if (this.active) this.updateMe(dt, live);
     this.updatePolice(dt);
@@ -1565,12 +1580,15 @@ export class Shootout {
     if (e.keys) e.keys.innerHTML = on ? 'Mouse aim &nbsp;·&nbsp; Click shoot &nbsp;·&nbsp; Right mouse zoom &nbsp;·&nbsp; WASD move &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; C crouch &nbsp;·&nbsp; R reload &nbsp;·&nbsp; G give up &nbsp;·&nbsp; F at your door to get in' : this.keysText;
   }
 
-  prompt(text, key = 'F') {
-    const e = this.el;
-    if (!e.act || (this.promptText === text && this.promptKey === key)) return;
-    this.promptText = text;
-    this.promptKey = key;
+  // text '' hides it. quiet: a phone's Get out button once its tip is over (there, but not
+  // calling for attention). out: fading away.
+  prompt(text, key = 'F', { quiet = false, out = false } = {}) {
+    const e = this.el, s = `${text}|${key}|${quiet}|${out}`;
+    if (!e.act || this.promptState === s) return;
+    this.promptState = s;
     e.act.classList.toggle('hidden', !text);
+    e.act.classList.toggle('quiet', quiet);
+    e.act.classList.toggle('out', out);
     if (text) {
       e.actText.textContent = text;
       e.act.firstElementChild.textContent = key;
