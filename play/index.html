@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <!-- Added to a phone's home screen, it opens full screen. -->
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Drunk Nascar: School Run</title>
   <style>
     :root {
@@ -16,7 +21,8 @@
       --edge: clamp(24px, 6vw, 96px);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font-family: var(--font); }
+    html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #000; color: #fff; font-family: var(--font); }
+    button { touch-action: manipulation; }
     #app canvas { display: block; }
     .hidden { display: none !important; }
 
@@ -314,8 +320,9 @@
     @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) { #menu *, #menu *::before, #menu *::after { animation: none !important; transition: none !important; } }
 
-    /* narrow screens: one column, the board under the menu */
-    @media (max-width: 900px) {
+    /* narrow screens: one column, the board under the menu (a phone on its side keeps
+       two columns, at the short-screen sizes further down) */
+    @media (max-width: 900px) and (min-height: 561px), (max-width: 600px) {
       #menu { grid-template-columns: 1fr; grid-template-rows: auto auto auto; overflow-y: auto; }
       .m-shade { position: fixed; background: linear-gradient(180deg, rgba(4,5,8,0.9) 0%, rgba(4,5,8,0.75) 55%, rgba(4,5,8,0.92) 100%); }
       .m-main { padding: 40px var(--edge) 8px; }
@@ -351,6 +358,154 @@
     .name-entry button { border: 0; border-radius: 6px; padding: 8px 14px; font: italic 900 18px var(--font); background: var(--amber); color: #111; cursor: pointer; }
     .name-entry .err { font: 700 14px var(--font); color: #ff8a80; margin-top: 6px; min-height: 18px; }
     .fact { font: 600 15px/1.5 var(--font); opacity: 0.75; border-left: 3px solid var(--amber); padding-left: 12px; margin: 18px 0 24px; }
+
+    /* ---------- touch: phones and tablets (touch.js puts body.touch on) ---------- */
+    #touch, #rotate { display: none; }
+    body.touch {
+      --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
+      --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
+      --hs: 0.8; /* HUD scale */
+      --panel: rgba(8, 10, 14, 0.7);
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    }
+    body.touch input { -webkit-user-select: text; user-select: text; }
+    /* Blurring what's behind every panel costs a phone GPU a lot each frame. */
+    body.touch .panel { backdrop-filter: none; -webkit-backdrop-filter: none; }
+    body.touch #app canvas { touch-action: none; }
+    body.touch #touch { display: block; position: absolute; inset: 0; z-index: 1; touch-action: none; }
+    #hud:not(.on-foot) #touch .t-foot, #hud.on-foot #touch .t-drive, body.touch #touch.off { display: none; }
+    .t-zone { position: absolute; top: 0; bottom: 0; pointer-events: auto; }
+    #t-left { left: 0; width: 42%; }
+    #t-look { right: 0; width: 58%; }
+
+    /* The stick waits bottom left and comes to wherever the thumb lands. */
+    #t-stick { position: absolute; left: calc(28px + var(--sl)); bottom: calc(34px + var(--sb)); width: 128px; height: 128px; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(circle, rgba(8,10,14,0.08) 0 38%, rgba(8,10,14,0.42) 72%); border: 2px solid rgba(255,255,255,0.24); opacity: 0.85; transition: opacity 0.15s, border-color 0.15s; }
+    #t-stick.on { opacity: 1; border-color: rgba(255,255,255,0.45); }
+    #t-stick.run { border-color: var(--amber); }
+    #t-stick i { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255,255,255,0.86); box-shadow: 0 3px 12px rgba(0,0,0,0.45); }
+    #t-stick.run i { background: var(--amber); }
+    /* Steering: arrows each side. */
+    #t-stick::before, #t-stick::after { content: ''; position: absolute; top: 50%; width: 10px; height: 10px; margin-top: -6px; border: solid rgba(255,255,255,0.6); border-width: 0 0 3px 3px; }
+    #t-stick::before { left: 13px; transform: rotate(45deg); }
+    #t-stick::after { right: 13px; transform: rotate(-135deg); }
+    #hud.on-foot #t-stick::before, #hud.on-foot #t-stick::after { display: none; }
+    .t-cap { position: absolute; left: 50%; top: 100%; margin-top: 5px; transform: translateX(-50%); white-space: nowrap; font: 800 11px var(--font); letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.65; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+    #t-stick.on .t-cap { opacity: 0; }
+
+    .t-btn { position: absolute; display: grid; place-items: center; pointer-events: auto; touch-action: none; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+      font: italic 900 13px var(--font); letter-spacing: 0.08em; text-transform: uppercase;
+      background: rgba(8,10,14,0.45); border: 1.5px solid rgba(255,255,255,0.3); transition: transform 0.08s, background-color 0.08s, border-color 0.08s; }
+    .t-btn.on { transform: scale(0.94); background-color: rgba(255,182,39,0.38); border-color: var(--amber); }
+    /* Driving: gas under the thumb, brake beside it. */
+    .t-pedal { width: 88px; border-radius: 14px; place-items: end center; padding-bottom: 10px; font-size: 16px;
+      background-image: repeating-linear-gradient(180deg, transparent 0 10px, rgba(255,255,255,0.07) 10px 14px); }
+    .t-gas { right: calc(18px + var(--sr)); bottom: calc(16px + var(--sb)); height: 132px; border: 2px solid rgba(62,224,122,0.8); background-color: rgba(62,224,122,0.16); }
+    .t-gas b { color: #9af3bb; }
+    .t-gas.on { background-color: rgba(62,224,122,0.48); border-color: var(--green); }
+    .t-brake { right: calc(120px + var(--sr)); bottom: calc(16px + var(--sb)); height: 102px; border: 2px solid rgba(255,68,56,0.8); background-color: rgba(255,68,56,0.16); }
+    .t-brake b { color: #ffa39c; }
+    .t-brake.on { background-color: rgba(255,68,56,0.5); border-color: var(--red); }
+    .t-pill { height: 38px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
+    .t-hand { right: calc(120px + var(--sr)); bottom: calc(130px + var(--sb)); width: 88px; padding: 0; }
+    .t-cam { right: calc(18px + var(--sr)); bottom: calc(160px + var(--sb)); width: 88px; padding: 0; }
+    .t-reset { right: calc(18px + var(--sr)); bottom: calc(206px + var(--sb)); width: 88px; padding: 0; }
+    /* On foot: FIRE under the thumb, the rest round it. */
+    .t-round { width: 58px; height: 58px; border-radius: 50%; font-size: 12px; letter-spacing: 0.04em; }
+    .t-fire { right: calc(20px + var(--sr)); bottom: calc(20px + var(--sb)); width: 100px; height: 100px; font-size: 19px; border: 2px solid rgba(255,68,56,0.85); background-color: rgba(255,68,56,0.24); }
+    .t-fire.on { background-color: rgba(255,68,56,0.55); border-color: var(--red); }
+    .t-aim { right: calc(132px + var(--sr)); bottom: calc(94px + var(--sb)); width: 64px; height: 64px; }
+    .t-jump { right: calc(138px + var(--sr)); bottom: calc(16px + var(--sb)); }
+    .t-reload { right: calc(48px + var(--sr)); bottom: calc(136px + var(--sb)); }
+    .t-crouch { right: calc(208px + var(--sr)); bottom: calc(16px + var(--sb)); }
+    .t-hands { right: calc(14px + var(--sr)); top: calc(18px + var(--st) + 210px * var(--hs)); }
+    .t-pause { right: calc(14px + var(--sr)); top: calc(10px + var(--st)); width: 44px; height: 44px; border-radius: 50%; grid-auto-flow: column; place-content: center; gap: 5px; }
+    .t-pause i { width: 4px; height: 15px; border-radius: 1px; background: #fff; }
+
+    /* The "Get out" / "Get in" prompt is a button, just above the right thumb. */
+    body.touch #act { pointer-events: auto; touch-action: none; z-index: 2; left: auto; right: calc(120px + var(--sr)); bottom: calc(184px + var(--sb)); transform: none; padding: 12px 22px; border: 2px solid var(--amber); background: rgba(10,12,16,0.82); animation: actInT 0.18s ease-out; }
+    @keyframes actInT { from { opacity: 0; transform: translateY(8px); } }
+    body.touch #act kbd { display: none; }
+    body.touch #act.on { background: rgba(255,182,39,0.42); }
+    body.touch #message { top: 38%; }
+
+    /* The HUD, smaller and out from under the thumbs: stats top left, map top right,
+       speed bottom middle. */
+    body.touch #sim-info { left: calc(10px + var(--sl)); top: calc(8px + var(--st)); transform: scale(var(--hs)); transform-origin: 0 0; }
+    body.touch #left-stack { left: calc(10px + var(--sl)); top: calc(14px + var(--st) + 84px * var(--hs)); bottom: auto; flex-direction: row; align-items: flex-start; transform: scale(var(--hs)); transform-origin: 0 0; }
+    body.touch #lvup { left: calc(14px + var(--sl)); top: calc(20px + var(--st) + 200px * var(--hs)); }
+    body.touch #swig-pop { left: calc(22px + var(--sl) + 310px * var(--hs)); top: calc(14px + var(--st) + 84px * var(--hs)); bottom: auto; }
+    body.touch #minimap { right: calc(68px + var(--sr)); top: calc(8px + var(--st)); width: calc(210px * var(--hs)); height: calc(210px * var(--hs)); }
+    body.touch #cam-label, body.touch #keys, body.touch #fps { display: none; }
+    body.touch #objective, body.touch #police { top: calc(8px + var(--st)); transform: translateX(-50%) scale(var(--hs)); transform-origin: 50% 0; }
+    body.touch #police.below { top: calc(12px + var(--st) + 52px * var(--hs)); }
+    body.touch #speedo, body.touch #foot { right: auto; left: 50%; bottom: calc(4px + var(--sb)); transform: translateX(-50%) scale(var(--hs)); transform-origin: 50% 100%; }
+    body.touch #limit { right: auto; left: calc(50% + 6px + 90px * var(--hs)); bottom: calc(6px + var(--sb)); transform: scale(var(--hs)); transform-origin: 0 100%; }
+    body.touch #talk { bottom: calc(14px + var(--sb) + 118px * var(--hs)); width: min(560px, 50vw); }
+    body.touch .m-keys { display: none; }
+    .c-touch { display: none; }
+    body.touch .c-touch { display: block; }
+    body.touch .c-keys { display: none; }
+
+    /* Held upright the picture is far too narrow to drive: ask for sideways. */
+    #rotate { position: fixed; inset: 0; z-index: 60; place-items: center; align-content: center; gap: 14px; padding: 24px; background: #07080b; text-align: center; }
+    body.touch.playing.upright #rotate { display: grid; }
+    #rotate b { margin-top: 18px; font: italic 900 30px/1.05 var(--font); text-transform: uppercase; }
+    #rotate p { max-width: 260px; font: 400 15px/1.45 var(--ui); color: rgba(255,255,255,0.7); }
+    .r-phone { width: 46px; height: 80px; border: 3px solid #fff; border-radius: 9px; box-shadow: inset 0 -9px 0 -6px rgba(255,255,255,0.5); animation: turn 2.4s ease-in-out infinite; }
+    @keyframes turn { 0%, 20% { transform: rotate(0); } 50%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+    @media (prefers-reduced-motion: reduce) { .r-phone { animation: none; transform: rotate(-90deg); } }
+
+    /* ---------- short screens (a phone on its side) ---------- */
+    @media (max-height: 560px) {
+      /* Cards taller than the screen start at the top, so all of them scrolls. */
+      .screen { place-items: start center; }
+      .screen > .card { margin: 10px 0; }
+      body.touch { --hs: 0.6; }
+      body.touch #kid-line { font-size: 15px; padding: 6px 12px; }
+      body.touch #fact-card { font-size: 12px; padding: 7px 12px 8px 11px; }
+      body.touch #msg-title { font-size: 40px; }
+      body.touch #msg-sub { max-width: 44vw; margin: 6px auto 0; font-size: 15px; }
+      body.touch #swig-pop { font-size: 14px; }
+      body.touch #swig-pop span { font-size: 21px; }
+      body.touch #countdown { font-size: 100px; }
+      body.touch #act { font-size: 18px; }
+      #cine-title { font-size: 24px; }
+      #cine-sub { font-size: 13px; margin-top: 3px; }
+      #cine .bacbox { font-size: 11px; }
+      #cine .bacbox b { font-size: 22px; }
+      #intro-cap { top: calc(9vh + 12px); padding: 7px 16px; }
+      .card { padding: 18px 22px; }
+      h1 { font-size: 46px; }
+      .tag { margin: 10px 0 14px; font-size: 15px; }
+      .btn { font-size: 21px; padding: 10px 16px; margin-bottom: 8px; }
+      .btn small { font-size: 12px; }
+      .result { margin: 8px 0 4px; gap: 6px 16px; }
+      .result div b { font-size: 26px; }
+      .note { font-size: 15px; margin: 8px 0 14px; }
+      #end-sub { font-size: 15px; margin: 8px 0 4px; }
+      .fact { font-size: 13px; margin: 10px 0 14px; }
+      #end .card.wide { grid-template-columns: 1fr 250px; gap: 20px; }
+      #end .card.wide h1 { font-size: 40px; }
+      #end .card.wide #end-sub { font-size: 14px; }
+      #end .card.wide .result b { font-size: 22px; }
+      #end .card.wide .btn { font-size: 18px; padding: 9px 12px; }
+      .lb h3 { margin-bottom: 8px; font-size: 19px; }
+      .lb li { padding: 4px 2px; font-size: 13px; }
+      .c-sheet { max-height: 94vh; padding: 14px 18px 12px; }
+      .c-head h2 { font-size: 26px; }
+      .c-row { padding: 6px 0; font-size: 13px; }
+      .m-main { padding: 14px 0 6px var(--edge); }
+      .m-logo { margin-top: 8px; font-size: 58px; }
+      .m-tag { margin: 10px 0 12px; font-size: 13px; }
+      .mi { padding: 4px 22px 4px 0; font-size: 30px; }
+      .m-desc { min-height: 0; margin-top: 10px; font-size: 13px; }
+      .m-bar { padding: 8px var(--edge) 10px; }
+      #lb-menu { width: 260px; max-height: calc(100vh - 86px); overflow-y: auto; margin-top: 14px; padding: 12px 14px 8px; }
+    }
+    @media (max-height: 420px) {
+      body.touch { --hs: 0.52; }
+    }
   </style>
 </head>
 <body>
@@ -403,6 +558,25 @@
     <div id="message"><div id="msg-title"></div><div id="msg-sub"></div></div>
     <div id="countdown" class="hidden"></div>
     <div id="keys">W/S throttle · brake &nbsp;·&nbsp; A/D steer &nbsp;·&nbsp; Space handbrake &nbsp;·&nbsp; C camera &nbsp;·&nbsp; Drag mouse to look &nbsp;·&nbsp; R reset &nbsp;·&nbsp; Esc pause</div>
+    <!-- Touch controls (touch.js): a stick under the left thumb, pedals and buttons
+         under the right, and the rest of the right side to look round or aim. -->
+    <div id="touch" aria-hidden="true">
+      <div id="t-left" class="t-zone"></div>
+      <div id="t-look" class="t-zone"></div>
+      <div id="t-stick"><i></i><span class="t-cap t-drive">Steer</span><span class="t-cap t-foot">Move · push to run</span></div>
+      <div class="t-btn t-pedal t-brake t-drive" data-key="KeyS"><b>Brake</b></div>
+      <div class="t-btn t-pedal t-gas t-drive" data-key="KeyW"><b>Gas</b></div>
+      <div class="t-btn t-pill t-hand t-drive" data-key="Space">Handbrake</div>
+      <div class="t-btn t-pill t-cam t-drive" data-tap="KeyC">Camera</div>
+      <div class="t-btn t-pill t-reset t-drive" data-tap="KeyR">Reset</div>
+      <div class="t-btn t-round t-fire t-foot" id="t-fire">Fire</div>
+      <div class="t-btn t-round t-aim t-foot" data-toggle="zoom">Aim</div>
+      <div class="t-btn t-round t-jump t-foot" data-tap="Space">Jump</div>
+      <div class="t-btn t-round t-crouch t-foot" data-toggle="crouch">Crouch</div>
+      <div class="t-btn t-round t-reload t-foot" data-tap="KeyR">Reload</div>
+      <div class="t-btn t-pill t-hands t-foot" data-tap="KeyG">Hands up</div>
+      <div class="t-btn t-pause" data-tap="Escape"><i></i><i></i></div>
+    </div>
   </div>
   <div id="flash"></div>
   <div id="intro" class="hidden"><i class="lb top"></i><i class="lb bot"></i><div id="intro-cap"></div><div id="intro-skip">Click, Enter or Space to skip</div></div>
@@ -416,6 +590,7 @@
     </div>
   </div>
   <div id="fps"></div>
+  <div id="rotate"><div class="r-phone"></div><b>Turn your phone sideways</b><p>The game is paused. It carries on when you turn it.</p></div>
 
   <div id="menu" class="screen">
     <div class="m-shade"></div>
@@ -442,7 +617,20 @@
   <div id="controls" class="hidden" role="dialog" aria-modal="true" aria-labelledby="controls-title">
     <div class="c-sheet">
       <div class="c-head"><h2 id="controls-title">Controls</h2><button class="c-close" id="controls-close" aria-label="Close">Esc</button></div>
-      <div class="c-grid">
+      <div class="c-grid c-touch">
+        <div class="c-row"><span>Steer</span><div class="c-txt">Drag left or right on the left side</div></div>
+        <div class="c-row"><span>Gas, brake (hold brake to reverse)</span><div class="c-txt">Pedals, bottom right</div></div>
+        <div class="c-row"><span>Handbrake, camera, reset the car</span><div class="c-txt">Buttons above the pedals</div></div>
+        <div class="c-row"><span>Look around</span><div class="c-txt">Drag on the right side</div></div>
+        <div class="c-row"><span>Get out, get back in</span><div class="c-txt">Tap the button when it shows</div></div>
+        <div class="c-row"><span>On foot: move, run</span><div class="c-txt">Stick on the left; push it to the edge to run</div></div>
+        <div class="c-row"><span>On foot: aim, shoot</span><div class="c-txt">Drag on the right side, FIRE</div></div>
+        <div class="c-row"><span>On foot: zoom, jump, crouch, reload</span><div class="c-txt">Buttons round FIRE</div></div>
+        <div class="c-row"><span>On foot: drop the gun, hands up</span><div class="c-txt">HANDS UP, top right</div></div>
+        <div class="c-row"><span>Pause</span><div class="c-txt">Top right</div></div>
+      </div>
+      <p class="c-note c-touch">Play with the phone sideways. A keyboard or gamepad works too.</p>
+      <div class="c-grid c-keys">
         <div class="c-row"><span>Throttle</span><div><kbd>W</kbd><kbd>↑</kbd></div></div>
         <div class="c-row"><span>Brake, reverse</span><div><kbd>S</kbd><kbd>↓</kbd></div></div>
         <div class="c-row"><span>Steer</span><div><kbd>A</kbd><kbd>D</kbd><kbd>←</kbd><kbd>→</kbd></div></div>
@@ -460,7 +648,7 @@
         <div class="c-row"><span>Mute</span><div><kbd>M</kbd></div></div>
         <div class="c-row"><span>Gamepad</span><div class="c-txt">Triggers to drive, left stick to steer, Y for camera</div></div>
       </div>
-      <p class="c-note">Cops: stop the car to pull over, or run. Stopped with a unit right behind you, F gets you out with a pistol.</p>
+      <p class="c-note c-keys">Cops: stop the car to pull over, or run. Stopped with a unit right behind you, F gets you out with a pistol.</p>
     </div>
   </div>
 

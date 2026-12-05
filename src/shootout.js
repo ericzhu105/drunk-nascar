@@ -1150,6 +1150,7 @@ export class Shootout {
   // of the screen), WASD moves relative to the view, Shift runs, Space jumps, C
   // crouches, a left click shoots, right mouse zooms in over your shoulder, R reloads,
   // G gives up, F at your door gets back in. Q/E or the arrows turn without a mouse.
+  // On a phone the touch stick walks (pushed to its edge, runs) and the right thumb aims.
   walk(dt, live) {
     const g = this.g, inp = g.input, k = inp.keys, me = this.me, P = this.P;
     const door = live && this.canEnter();
@@ -1161,12 +1162,20 @@ export class Shootout {
     if (inp.hit('KeyR')) this.reload();
     if (inp.hit('KeyG')) return this.surrender();
     if (inp.hit('KeyF')) g.hud.message('', "Get to your driver's door to get back in.", 1.4);
-    const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    const s = (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0);
+    let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    let s = (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0);
+    // The touch stick: how far it's pushed is how fast you walk.
+    const stick = inp.touch && inp.touch.moveOn ? inp.touch.move : null;
+    let amt = 1;
+    if (stick) {
+      f = stick.y;
+      s = -stick.x;
+      amt = Math.min(1, Math.hypot(stick.x, stick.y) / 0.85);
+    }
     const crouch = (k.has('KeyC') || k.has('ControlLeft') || k.has('ControlRight')) && !me.air;
     me.crouch += ((crouch ? 1 : 0) - me.crouch) * Math.min(1, dt * 9);
     const zoom = (inp.look.held & 2) !== 0;
-    me.run = (k.has('ShiftLeft') || k.has('ShiftRight')) && !crouch && !zoom;
+    me.run = (k.has('ShiftLeft') || k.has('ShiftRight') || (stick && stick.run)) && !crouch && !zoom;
     const cy = this.camYaw, fx = Math.sin(cy), fz = Math.cos(cy), lx = fz, lz = -fx;
     let wx = fx * f + lx * s, wz = fz * f + lz * s;
     const wl = Math.hypot(wx, wz);
@@ -1175,7 +1184,7 @@ export class Shootout {
       wz /= wl;
     }
     this.stagger = Math.max(0, (this.stagger || 0) - dt);
-    const vmax = (me.run ? RUN : WALK) * (this.reloadT > 0 ? 0.75 : 1) * (this.ads > 0.5 ? 0.7 : 1) * (1 - 0.55 * me.crouch) * (this.limp ? 0.6 : 1) * (this.stagger > 0 ? 0.3 : 1);
+    const vmax = (me.run ? RUN : WALK) * amt * (this.reloadT > 0 ? 0.75 : 1) * (this.ads > 0.5 ? 0.7 : 1) * (1 - 0.55 * me.crouch) * (this.limp ? 0.6 : 1) * (this.stagger > 0 ? 0.3 : 1);
     // Drunk: you weave as you walk.
     const bac = g.drunk.bac, t = g.time;
     const wob = bac * 3.2 * (Math.sin(t * 1.1) * 0.7 + Math.sin(t * 2.3 + 1) * 0.3) * (wl > 0 ? 1 : 0.15);

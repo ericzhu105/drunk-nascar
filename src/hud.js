@@ -111,7 +111,10 @@ export class Hud {
     if (st.mode === 'fight') {
       this.el['police-title'].textContent = st.threat ? 'SHOOTOUT' : 'STANDOFF';
       const up = `${st.up} officer${st.up === 1 ? '' : 's'} on you`;
-      this.el['police-sub'].textContent = (st.down ? `${up} · ${st.down} down` : up) + (st.door ? ' · F to get in' : st.threat ? ' · Get to your door (F) to drive' : ' · G to drop the gun');
+      // On a phone the keys are buttons.
+      const t = document.body.classList.contains('touch');
+      const how = st.door ? (t ? ' · Tap GET IN' : ' · F to get in') : st.threat ? (t ? ' · Get to your door to drive' : ' · Get to your door (F) to drive') : t ? ' · HANDS UP drops the gun' : ' · G to drop the gun';
+      this.el['police-sub'].textContent = (st.down ? `${up} · ${st.down} down` : up) + how;
       this.el['police-fill'].style.width = '0%';
     } else if (st.mode === 'watch') {
       this.el['police-title'].textContent = 'COP NEARBY';

@@ -1,5 +1,6 @@
-// Keyboard + gamepad + mouse. Keys are smoothed so they feel like a wheel and pedals.
-// Holding either mouse button on the game view and dragging looks around the car.
+// Keyboard + gamepad + mouse (and touch, through touch.js). Keys are smoothed so they
+// feel like a wheel and pedals. Holding either mouse button on the game view and
+// dragging looks around the car.
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export class Input {
@@ -91,10 +92,13 @@ export class Input {
   }
 
   update(dt) {
+    if (this.touch) this.touch.update();
     const k = this.keys;
     const left = k.has('KeyA') || k.has('ArrowLeft');
     const right = k.has('KeyD') || k.has('ArrowRight');
-    const want = (left ? 1 : 0) - (right ? 1 : 0);
+    // A thumb on the touch stick steers directly (it's already analog).
+    const T = this.touch && this.touch.steerOn ? this.touch : null;
+    const want = T ? T.steer : (left ? 1 : 0) - (right ? 1 : 0);
     // Keys drive critically damped springs, so the wheel and pedals start gently,
     // move fastest in the middle and settle without overshoot (an S-curve, not a
     // linear ramp). Letting go returns a little faster than pressing.
@@ -110,7 +114,7 @@ export class Input {
     };
     // Gentle enough that a tap is a small correction and holding a key turns the
     // wheel in over about 0.6 s.
-    spring(S.steer, want, want === 0 ? 8 : want * S.steer[0] < 0 ? 9.5 : 6);
+    spring(S.steer, want, T ? 14 : want === 0 ? 8 : want * S.steer[0] < 0 ? 9.5 : 6);
     const wantThr = k.has('KeyW') || k.has('ArrowUp') ? 1 : 0;
     const wantBrk = k.has('KeyS') || k.has('ArrowDown') ? 1 : 0;
     spring(S.thr, wantThr, wantThr ? 4.8 : 8.5);
