@@ -8,7 +8,7 @@ const X0 = -330, Z0 = -320, X1 = 330, Z1 = 660, S = 1.25; // minimap base: px pe
 export class Hud {
   constructor() {
     this.el = {};
-    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'car-panel', 'health-state', 'health-value', 'health-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-bottle-fill', 'sim-shots', 'sim-drink', 'sim-score', 'sim-lv', 'sim-lvfill', 'lvup', 'swig-pop', 'bac-panel', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo', 'kid-line', 'fact-card', 'fact-text', 'fact-src'])
+    for (const id of ['hud', 'speed', 'gear', 'bac-value', 'bac-fill', 'bac-note', 'car-panel', 'health-state', 'health-value', 'health-fill', 'race-info', 'pos', 'poscount', 'lap', 'laps', 'laptime', 'tower', 'message', 'msg-title', 'msg-sub', 'objective', 'obj-text', 'obj-arrow', 'countdown', 'flash', 'minimap', 'cam-label', 'sim-info', 'sim-time', 'sim-bottle-fill', 'sim-shots', 'sim-drink', 'sim-score', 'sim-lv', 'sim-lvfill', 'lvup', 'swig-pop', 'bac-panel', 'police', 'police-title', 'police-sub', 'police-fill', 'limit', 'speedo', 'kid-line'])
       this.el[id] = $(id);
     this.mm = this.el.minimap.getContext('2d');
     this.base = this.drawBase();
@@ -64,17 +64,6 @@ export class Hud {
     e.append(b, document.createTextNode(text));
     e.classList.add('show');
     this.kidT = setTimeout(() => e.classList.remove('show'), 3600);
-  }
-  // A fact about drunk driving and where it's from, above the kids' subtitle for a
-  // few seconds (KidTalk.fact). An empty text hides it.
-  fact(text, src = '') {
-    const e = this.el['fact-card'];
-    clearTimeout(this.factHide);
-    if (!text) { e.classList.remove('show'); return; }
-    this.el['fact-text'].textContent = text;
-    this.el['fact-src'].textContent = src ? 'Source: ' + src : '';
-    e.classList.add('show');
-    this.factHide = setTimeout(() => e.classList.remove('show'), 8500);
   }
   // Small and out of the way: a line under the top-left panel, then it fades.
   levelUp(level) {

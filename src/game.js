@@ -54,21 +54,6 @@ const SWIG_GAP = RUN.SWIG_GAP, SWIG_BAC = RUN.SWIG_BAC, SIP_CINE = 5;
 // seconds without a hit.
 const PLAYER_HITS = 0.5, WRECK_HARD = 27, WRECK_SOFT = 33, HEAL = 0.5, HEAL_WAIT = 4;
 
-// End-screen facts (checked against NHTSA and CDC in December 2026; the kids'
-// in-game ones are in kidTalk.js). A school run draws from both lists. The "1 in 4
-// children killed" one was too sad (Eric, 2026-12-04).
-const KID_FACTS = [
-  'Most US states add a child-endangerment charge, or a longer sentence, for a DUI with a child in the car.',
-  'Of children killed riding with a drunk driver, half were not buckled up (CDC).',
-];
-const FACTS = [
-  'Every day about 32 people in the US die in drunk-driving crashes: one every 44 minutes (NHTSA, 2024).',
-  '0.08 is the legal limit in every US state except Utah, where it is 0.05.',
-  'Your body clears roughly 0.015 BAC an hour. Coffee, food and cold showers do not speed it up.',
-  'Even at 0.02 BAC, vision and the ability to do two things at once start to decline (NHTSA).',
-];
-const DUI_FACT = 'NHTSA says a first DUI can cost upwards of $10,000 in fines and legal fees, before higher insurance and time off work.';
-
 export class Game {
   constructor({ scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui }) {
     Object.assign(this, { scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui });
@@ -432,7 +417,6 @@ export class Game {
     this.stopSwig();
     this.mode = 'photo';
     this.hud.show(false);
-    this.hud.fact('');
     this.hud.kidLine('', '', '');
     this.firstDay = new FirstDay(this);
   }
@@ -472,8 +456,8 @@ export class Game {
       if (this.drinkView) this.drinkView.setLevel(this.bottle + 0.032);
       if (this.startDrink('bottle', from, est, `SHOT #${n} · VODKA`, line, est >= 0.08 ? 'bad' : 'amber')) return;
     }
-    // Every so often one of the kids begs him to stop and the other says a fact.
-    if (this.mode === 'sim' && !this.talk.fact(this.drunk.bac) && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
+    // Every so often one of the kids begs him to stop.
+    if (this.mode === 'sim' && !this.talk.plead(this.drunk.bac) && (n === 2 || Math.random() < 0.35)) this.talk.say('swig');
     this.hud.swigPop(`SHOT #${n} · VODKA`, `+${SWIG_BAC.toFixed(3)} BAC`, est >= 0.08);
     if (this.startSwig()) return;
     this.audio.glug(0, 0.9 + Math.random() * 0.2);
@@ -1044,8 +1028,6 @@ export class Game {
     const delay = (2.0 * peak).toFixed(2);
     let d;
     const sim = this.driveFrom === 'sim';
-    const facts = sim ? [...KID_FACTS, ...FACTS] : FACTS;
-    const fact = facts[Math.floor(Math.random() * facts.length)];
     const onRoad = mmss(sim ? this.simT : this.driveT || 0);
     if (sim && kind === 'school') this.score += RUN.DROP_BONUS;
     const pts = Math.round(this.score || 0);
@@ -1061,11 +1043,11 @@ export class Game {
     if (kind === 'arrest') {
       const bb = this.arrestBac || b;
       d = sim
-        ? { tone: 'bad', title: 'Arrested for DUI, kids in the car.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer after ${onRoad} on the road and ${swigs} shots of vodka. Mia and Leo waited at the station for a relative to pick them up. A night in a cell, a suspended license, and a child-endangerment charge on top of the DUI.`, stats: simStats(), fact: DUI_FACT }
-        : { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer. A night in a cell, a suspended license and a court date.`, stats: [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']], fact: DUI_FACT };
+        ? { tone: 'bad', title: 'Arrested for DUI, kids in the car.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer after ${onRoad} on the road and ${swigs} shots of vodka. Mia and Leo waited at the station for a relative to pick them up. A night in a cell, a suspended license, and a child-endangerment charge on top of the DUI.`, stats: simStats() }
+        : { tone: 'bad', title: 'Arrested for DUI.', sub: `You blew ${bb.toFixed(3)} on the breathalyzer. A night in a cell, a suspended license and a court date.`, stats: [['BAC', bb.toFixed(3)], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']] };
     } else if (kind === 'busted') {
       const pt = this.arrestInfo ? this.arrestInfo.t : 0;
-      d = { tone: 'bad', title: 'Busted.', sub: `You ran from police for ${mmss(pt)}${kidsIn}, at a BAC of ${b.toFixed(3)}. ` + (b >= 0.08 ? 'Fleeing an officer is charged on top of the DUI' : 'You were under the limit, but fleeing an officer is a crime on its own') + (sim ? ', and so is putting your kids in the car for it.' : '.'), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Chase', mmss(pt)], ['Legal limit', '0.080']], fact: DUI_FACT };
+      d = { tone: 'bad', title: 'Busted.', sub: `You ran from police for ${mmss(pt)}${kidsIn}, at a BAC of ${b.toFixed(3)}. ` + (b >= 0.08 ? 'Fleeing an officer is charged on top of the DUI' : 'You were under the limit, but fleeing an officer is a crime on its own') + (sim ? ', and so is putting your kids in the car for it.' : '.'), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Chase', mmss(pt)], ['Legal limit', '0.080']] };
     } else if (kind === 'shot') {
       const n = this.shoot.downed, how = this.shoot.fired ? 'got out of the car in a police chase and opened fire on officers' : 'got out of the car in a police chase with a gun in your hand';
       d = { tone: 'bad', title: 'Shot by police.', sub: `You ${how}${kidsIn}, at a BAC of ${b.toFixed(3)}.` + (n ? ` ${n} officer${n === 1 ? ' was' : 's were'} shot.` : '') + (sim ? ' Mia and Leo saw all of it from the back seat.' : ''), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Officers shot', String(n)]] };
@@ -1073,7 +1055,7 @@ export class Game {
       const n = this.shoot.downed, sh = this.shoot;
       const what = sh.fired ? `opened fire on police${n ? `, shot ${n} officer${n === 1 ? '' : 's'}` : ''}` : 'held a gun on police officers';
       const how = sh.how === 'tackled' ? 'You stood in the road with the gun until officers rushed you and took you to the ground.' : 'You put the gun down and your hands up.';
-      d = { tone: 'bad', title: 'Arrested at gunpoint.', sub: `You got out of the car in a police chase and ${what}${kidsIn}, at a BAC of ${b.toFixed(3)}. ${how} ` + (sim ? 'Mia and Leo were taken from the back seat by officers.' : ''), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Officers shot', String(n)]], fact: DUI_FACT };
+      d = { tone: 'bad', title: 'Arrested at gunpoint.', sub: `You got out of the car in a police chase and ${what}${kidsIn}, at a BAC of ${b.toFixed(3)}. ${how} ` + (sim ? 'Mia and Leo were taken from the back seat by officers.' : ''), stats: sim ? simStats() : [['BAC', b.toFixed(3)], ['Officers shot', String(n)]] };
     } else if (kind === 'passout') {
       d = { tone: 'bad', title: 'You blacked out at the wheel.', sub: `At ${b.toFixed(3)} BAC you lost consciousness${sim ? ` after ${onRoad} on the road, with Mia and Leo still in the back` : ''}. Around 0.30, people pass out and risk alcohol poisoning.`, stats: sim ? simStats() : [['BAC', b.toFixed(3)]] };
     } else if (kind === 'crash' && sim) {
@@ -1093,11 +1075,7 @@ export class Game {
     } else {
       d = { tone: 'bad', title: 'You crashed.', sub: this.crashWhy === 'impact' ? `You hit it at ${mph} mph with a BAC of ${b.toFixed(3)}.` : `Your car was wrecked on the way home with a BAC of ${b.toFixed(3)}.`, stats: [['BAC', b.toFixed(3)], ['Impact', mph + ' mph'], ['Drive time', fmt(this.driveT)], ['Legal limit', '0.080']] };
     }
-    if (sim) {
-      this.hud.kidLine('', '', '');
-      this.hud.fact('');
-    }
-    d.fact = d.fact || fact;
+    if (sim) this.hud.kidLine('', '', '');
     this.audio.setSiren(0);
     d.kind = kind;
     d.from = this.driveFrom;
