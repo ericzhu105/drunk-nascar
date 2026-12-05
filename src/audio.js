@@ -1,5 +1,5 @@
-// Synthesised sound: engine, wind, tyre squeal, crashes, the shot glass, and the
-// street: footsteps, doors, seat belts, birds and far-off traffic. Alcohol muffles
+// Synthesised sound: engine, wind, tyre squeal, crashes, the shot glass, gunshots, and
+// the street: footsteps, doors, seat belts, birds and far-off traffic. Alcohol muffles
 // everything through a low-pass filter.
 import { smooth } from './drunk.js';
 
@@ -10,6 +10,25 @@ const STEP = {
   shoe: { knock: 300, body: 100, click: 3400, clickV: 0.3, gap: 0.085, gapRun: 0.035, scuff: 1, vol: 1 }, // Dad's leather soles
   kid: { knock: 650, body: 165, click: 2100, clickV: 0.1, gap: 0.055, gapRun: 0.028, scuff: 0.6, vol: 0.7 }, // trainers
   boot: { knock: 220, body: 82, click: 2700, clickV: 0.24, gap: 0.09, gapRun: 0.04, scuff: 1.4, vol: 1.15 }, // officers
+};
+
+// Gunshots (gunRig, gunshot). Each layer is how hard it hits the overdrive, then how
+// fast it dies (s): crack, the first few milliseconds; body, the bang, noise around
+// bodyHz falling to bodyTo over sweep (s); low, the boom under it; thump, one low punch.
+// level: how loud; send: how much reaches the street. drive: how hard the overdrive bites;
+// out: the level after it. The street: echoes off the nearest walls, [when (s), how
+// loud], then a tail that rolls on for tail (s), falling by e every decay (s). hush:
+// how far everything else drops under your own shot.
+const GUN = {
+  pistol: { crack: 1.2, crackT: 0.0012, body: 3.6, bodyHz: 1000, bodyTo: 300, bodyQ: 0.5, sweep: 0.04, bodyT: 0.018, low: 2.5, lowT: 0.025, thump: 0.6, thumpT: 0.016, send: 1, level: 1 },
+  mg: { crack: 1, crackT: 0.001, body: 2.8, bodyHz: 1400, bodyTo: 450, bodyQ: 0.6, sweep: 0.025, bodyT: 0.011, low: 3, lowT: 0.016, thump: 0.6, thumpT: 0.01, send: 0.4, level: 0.95 },
+  drive: 2,
+  out: 0.85,
+  walls: [[0.019, 0.2], [0.033, 0.15], [0.057, 0.125], [0.091, 0.09], [0.146, 0.065], [0.228, 0.045], [0.35, 0.028]],
+  diffuse: 1.2,
+  tail: 1.6,
+  decay: 0.38,
+  hush: 0.45,
 };
 
 export class Audio {
@@ -41,13 +60,17 @@ export class Audio {
     for (let i = 0; i < gd.length; i++) gd[i] = (Math.random() * 2 - 1) * (Math.random() < 0.035 ? 1 : 0.06);
     this.grit = gb;
 
+    // The steady sounds (the street, the engine, wind, tyres, the siren) go through hush,
+    // which a gunshot pulls down for a moment so the shot stands out over them.
+    this.hush = ctx.createGain();
+    this.hush.connect(this.master);
     // Sounds out in the street (footsteps, doors, birds) go through a "wall": dull and
     // quieter from the driver's seat with the doors shut (setInside).
     this.outside = ctx.createGain();
     this.wall = ctx.createBiquadFilter();
     this.wall.type = 'lowpass';
     this.wall.frequency.value = 20000;
-    this.outside.connect(this.wall).connect(this.master);
+    this.outside.connect(this.wall).connect(this.hush);
     // The street's bed: a low rumble of far-off traffic with a little tyre hiss on
     // top, breathing slowly. ambience() sets its level and adds birds and passing cars.
     const bed = ctx.createBufferSource();
@@ -82,7 +105,7 @@ export class Audio {
     this.engFilter.Q.value = 3;
     this.engGain = ctx.createGain();
     this.engGain.gain.value = 0;
-    this.engFilter.connect(this.engGain).connect(this.master);
+    this.engFilter.connect(this.engGain).connect(this.hush);
     this.osc1 = ctx.createOscillator();
     this.osc1.type = 'sawtooth';
     this.osc2 = ctx.createOscillator();
@@ -104,7 +127,7 @@ export class Audio {
       f.Q.value = q;
       const g = ctx.createGain();
       g.gain.value = 0;
-      src.connect(f).connect(g).connect(this.master);
+      src.connect(f).connect(g).connect(this.hush);
       src.start();
       return g;
     };
@@ -125,7 +148,7 @@ export class Audio {
     sf.frequency.value = 2400;
     this.sirenGain = ctx.createGain();
     this.sirenGain.gain.value = 0;
-    this.siren.connect(sf).connect(this.sirenGain).connect(this.master);
+    this.siren.connect(sf).connect(this.sirenGain).connect(this.hush);
     this.siren.start();
     lfo.start();
   }
@@ -257,40 +280,98 @@ export class Audio {
     src.start(t, Math.random());
     src.stop(t + 1.2);
   }
-  // A pistol shot: a sharp crack of noise, a low thump, and a slap back off the
-  // buildings. Farther away is quieter and duller. auto: a machine-gun round, shorter and
-  // with less slap back, so a burst stays a rattle rather than a roar.
+  // What every gunshot shares, made on the first one: the overdrive's curve, the level
+  // after it, and the street, a convolver: the nearest walls answer within a few
+  // hundredths of a second, then a tail rolls off down the block, darker as it goes.
+  gunRig() {
+    if (this.gun) return this.gun;
+    const ctx = this.ctx, sr = ctx.sampleRate;
+    const n = 2048, curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) curve[i] = Math.tanh(GUN.drive * ((i / (n - 1)) * 2 - 1)) / Math.tanh(GUN.drive);
+    const out = ctx.createGain();
+    out.gain.value = GUN.out;
+    out.connect(this.master);
+    const len = Math.floor(sr * GUN.tail), ir = ctx.createBuffer(2, len, sr);
+    const D = GUN.diffuse / Math.sqrt(sr), fade = 0.3 * sr;
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0, lp = 0; i < len; i++) {
+        const s = i / sr, k = Math.min(0.93, 0.45 + s * 1.2); // smoother as it goes: darker
+        lp = lp * k + (Math.random() * 2 - 1) * (1 - k);
+        d[i] = D * lp * Math.exp(-s / GUN.decay) * Math.min(1, s / 0.06, (len - i) / fade);
+      }
+      for (const [at, g] of GUN.walls) {
+        // A wall gives back a duller copy: a short smear rather than a single sample.
+        let i = Math.floor((at + (c ? 0.002 : 0) + Math.random() * 0.002) * sr);
+        for (let j = 0, a = g * 0.3; j < 30 && i < len; j++, i++, a *= 0.7) d[i] += a;
+      }
+    }
+    const verb = ctx.createConvolver();
+    verb.normalize = false;
+    verb.buffer = ir;
+    verb.connect(out);
+    return (this.gun = { curve, out, verb });
+  }
+  // A gunshot, in layers (Eric, 2026-12-04: "the shooting sound effect is ass"; it was a
+  // fifth of a second of hiss over a kick drum): a crack that's gone in a few
+  // milliseconds; the bang, noise around a kilohertz that slides down as it dies; a boom
+  // and one low punch under it; all of it overdriven together, like a microphone right
+  // by the gun; then the street answering. Your pistol's slide clacks home after.
+  // Farther off, the crack and the top go first and more of what you hear is the street.
+  // auto: a machine-gun round, shorter and with less street, so a burst stays a rattle
+  // rather than a wash. No two rounds are quite alike.
   gunshot(vol = 1, dist = 0, auto = false) {
     if (!this.ctx) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    const v = (Math.min(1, vol) * (auto ? 0.8 : 0.95)) / (1 + dist / 22);
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = Math.max(1100, 9000 - dist * 120);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(v, t);
-    g.gain.exponentialRampToValueAtTime(v * 0.25, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.001, t + (auto ? 0.12 : 0.22) + dist * 0.004);
-    src.connect(f).connect(g).connect(this.master);
-    src.start(t, Math.random() * 1.5);
-    src.stop(t + 0.6);
+    const ctx = this.ctx, t = ctx.currentTime, G = this.gunRig(), A = auto ? GUN.mg : GUN.pistol;
+    const v = Math.min(1, vol), r = 1 + (Math.random() - 0.5) * 0.14;
+    const mix = ctx.createGain();
+    const drive = ctx.createWaveShaper();
+    drive.curve = G.curve;
+    drive.oversample = '2x';
+    const air = ctx.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = Math.max(1000, 16000 * Math.exp(-dist / 22));
+    const direct = ctx.createGain();
+    direct.gain.value = A.level / (1 + dist / 22);
+    const send = ctx.createGain();
+    send.gain.value = (A.level * A.send) / (1 + dist / 80); // the street fades far slower than the shot
+    mix.connect(drive).connect(air);
+    air.connect(direct).connect(G.out);
+    air.connect(send).connect(G.verb);
+    // Everything else ducks under it, less for a shot down the street, and comes back.
+    const h = this.hush.gain, low = 1 - (1 - GUN.hush) * direct.gain.value;
+    h.cancelScheduledValues(t);
+    h.setValueAtTime(h.value, t);
+    h.setTargetAtTime(Math.min(h.value, low), t, 0.004);
+    h.setTargetAtTime(1, t + 0.04, 0.15);
+    const burst = (type, f0, f1, sweep, q, gain, tau, at = 0) => {
+      const s = ctx.createBufferSource();
+      s.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.Q.value = q;
+      f.frequency.setValueAtTime(f0, t + at);
+      if (sweep) f.frequency.exponentialRampToValueAtTime(f1, t + at + sweep);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gain, t + at);
+      g.gain.setTargetAtTime(0, t + at, tau);
+      s.connect(f).connect(g).connect(mix);
+      s.start(t + at, Math.random() * 1.5);
+      s.stop(t + at + tau * 7);
+    };
+    burst('highpass', 2500, 0, 0, 0.7, v * A.crack * Math.exp(-dist / 14), A.crackT);
+    burst('bandpass', A.bodyHz * r, A.bodyTo * r, A.sweep, A.bodyQ, v * A.body, A.bodyT);
+    burst('lowpass', 380 * r, 0, 0, 0.7, v * A.low, A.lowT);
     const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(auto ? 200 : 160, t);
-    o.frequency.exponentialRampToValueAtTime(auto ? 55 : 42, t + (auto ? 0.09 : 0.14));
+    o.frequency.setValueAtTime(140 * r, t);
+    o.frequency.exponentialRampToValueAtTime(55 * r, t + 0.025);
     const og = ctx.createGain();
-    og.gain.setValueAtTime(v * 0.9, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + (auto ? 0.11 : 0.18));
-    o.connect(og).connect(this.master);
+    og.gain.setValueAtTime(v * A.thump, t);
+    og.gain.setTargetAtTime(0, t, A.thumpT);
+    o.connect(og).connect(mix);
     o.start(t);
-    o.stop(t + 0.2);
-    const echo = ctx.createDelay(0.5);
-    echo.delayTime.value = 0.08 + Math.random() * 0.07;
-    const eg = ctx.createGain();
-    eg.gain.value = auto ? 0.14 : 0.3;
-    g.connect(echo).connect(eg).connect(this.master);
+    o.stop(t + A.thumpT * 7);
+    if (!auto && dist < 3) burst('bandpass', 3200 * r, 0, 0, 4, v * 0.5, 0.004, 0.045 + Math.random() * 0.01);
   }
   // Your round connected: a short dry tick, brighter when it put them down.
   hitmark(kill = false) {
