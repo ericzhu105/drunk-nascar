@@ -17,6 +17,18 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 export const SPEED_LIMIT = 30;
 export const PULL_T = 3; // stopped this long with a unit close: pulled over (or arrested)
 
+// How hard the police come at you (Eric, 2026-12-04: "make th cops more agressie").
+const SEE = 110; // metres a unit can spot you from, with a clear view (was 85)
+const OVER = 5; // mph over the limit before speeding counts (was 10)
+const NOTICE = 1.5; // how fast what they see adds up to lights and siren
+const LEVEL_AT = [10, 25, 45]; // seconds into a chase that more units are called (was 15, 35, 60)
+const BACKUP = [2, 2, 3]; // units each call brings (was 1, 2, 2)
+const AGGRO = [0.5, 0.8, 1, 1]; // by level: how close they drive and ram; 0.8+ also tries the PIT (was 0, 0.45, 1, 1)
+const CHASE_D = 110; // they drive straight at you inside this, while they can see you (was 80)
+const RADIO_T = 8; // dispatch keeps them on you this long after they lose sight (was 5)
+const LOSE_T = 20, LOSE_D = 100; // out of sight this long and this far: you lost them (was 14 s, 80 m)
+const STILL_T = 3; // a car standing this long (not at a light, not queuing) is in the way
+
 export class City {
   // game: { cars, player, drunk, spawnCity(kind, color), removeCar(car), policeEvent(type, info) }
   constructor(game) {
@@ -104,7 +116,7 @@ export class City {
     const s = (pursuit && this.findSpot(minD, maxD, true, true)) || this.findSpot(minD, maxD, true) || this.findSpot(minD, maxD + 120, false);
     if (!s) return null;
     const car = this.game.spawnCity('police', 0x15171b);
-    car.power = 330000;
+    car.power = 400000;
     car.isCop = true;
     this.place(car, s, 8);
     const drv = new CityDriver(car, { cop: true, cruise: 12 }).startAt(s.i, s.j, s.h, s.along, s.lane);
@@ -148,12 +160,13 @@ export class City {
       else if (c.parked || c.idle) c.drv.hold();
       else c.drv.update(dt, t, cars);
     }
+    this.unjam(dt, t);
     if (!p) return;
 
     // Recycle traffic that's far behind, wrecked out of sight, or lost.
     for (const d of this.civs.slice()) {
       const dd = dist(d.car, p);
-      if (dd > 190 || (dd > 70 && (d.car.wrecked || d.offT > 1 || !d.pts.length))) this.remove(this.civs, d);
+      if (dd > 190 || (dd > 70 && (d.car.wrecked || d.offT > 1 || !d.pts.length || d.waitT > 25))) this.remove(this.civs, d);
     }
     let budget = 2;
     while (this.civs.length < this.nCiv && budget-- > 0) if (!this.spawnCiv(false)) break;
@@ -200,6 +213,79 @@ export class City {
     }
   }
 
+  // ---------------------------------------------------------------- keeping traffic moving
+
+  // Eric (2026-12-04): "the other cars should all be moving". Two things stopped them for
+  // good: two cars meeting nose to nose in a junction, each waiting on the other, with
+  // everyone behind queued up; and cars coming up behind something that never moves
+  // (your car parked at the kerb, a wreck), which waited forever. Each car's driver
+  // says what it's waiting on (traffic.js: waitT, blocker); follow that chain. A loop is
+  // a gridlock: one of them backs out. A chain that ends at something standing still
+  // (not at a light, not queuing) means the car right behind it goes round.
+  unjam(dt, t) {
+    const g = this.game, cars = g.cars;
+    for (const c of cars) c.stillT = c.speed < 0.5 ? (c.stillT || 0) + dt : 0;
+    if ((this.jamT = (this.jamT || 0) - dt) > 0) return;
+    this.jamT = 0.25;
+    const drv = new Map();
+    for (const d of this.civs) drv.set(d.car, d);
+    for (const c of this.cops) if (c.state === 'patrol' && !c.out && !c.parked && !c.idle) drv.set(c.car, c.drv);
+    for (const c of cars) c.inWay = this.inTheWay(c, drv, t);
+    for (const d of drv.values()) {
+      if (d.unstickT > 0 || d.mode !== 'route' || !d.blocker) continue;
+      // Still moving: coming up behind something parked, pull out before reaching it.
+      if (!(d.waitT > 1.5)) {
+        if (d.car.speed > 0.5 && d.blocker.inWay) d.pass(cars, d.blocker);
+        continue;
+      }
+      const chain = [d];
+      let k = d;
+      for (let n = 0; n < 24; n++) {
+        const o = k.blocker, od = o && drv.get(o);
+        if (od && od.waitT > 0 && od.blocker) {
+          const at = chain.indexOf(od);
+          if (at >= 0) {
+            if (d.waitT > 2.5) this.gridlock(chain.slice(at), cars);
+            break;
+          }
+          chain.push((k = od));
+          continue;
+        }
+        // The front of the line: go round it if it isn't going anywhere. Can't (in a
+        // junction, no gap in the other lane) for a good while: back up and try again.
+        if (o && o.inWay && !k.pass(cars, o) && k.waitT > 8 && k.roomBehind(cars, 7)) k.backUp();
+        break;
+      }
+    }
+  }
+
+  // Standing a while for no reason we can see: not at a light, not queuing, not pulling
+  // over or backing up.
+  inTheWay(o, drv, t) {
+    if (!(o.stillT > STILL_T)) return false;
+    const od = drv.get(o);
+    if (od && (od.atLine || od.waitT > 0 || od.yieldT > 0 || od.unstickT > 0)) return false;
+    return !this.atLight(o, t);
+  }
+
+  // A loop of cars each waiting on the next: the one with room behind it backs out; if
+  // none has room, one squeezes past.
+  gridlock(loop, cars) {
+    const free = loop.find((d) => d.roomBehind(cars, 7));
+    if (free) free.backUp();
+    else loop[0].nudge(loop[0].blocker);
+  }
+
+  // Standing at a stop line on red (or yellow): a queue, not an obstacle.
+  atLight(car, t) {
+    const loc = R.locate(car.x, car.z, car.yaw, _l);
+    if (!loc || loc.inBox || !loc.ahead) return false;
+    const toLine = CITY.pitch - R.STOP - loc.along;
+    if (toLine < -1 || toLine > 16) return false;
+    const [fx, fz] = R.DIRS[loc.h];
+    return R.signal(loc.i + fx, loc.j + fz, loc.h, t) !== R.GREEN;
+  }
+
   // ---------------------------------------------------------------- police
 
   police(dt, t) {
@@ -213,8 +299,9 @@ export class City {
       if (doLos) {
         // vis: you and the unit can see each other (so you can get out and face them).
         // A shot-up unit sees nothing; the dumb cop only notices what's close.
-        c.vis = !c.out && (c.dist < 16 || (c.dist < 85 && this.los(c.car, p)));
-        c.sees = c.vis && (!c.dumb || c.dist < 35);
+        const los = c.dist < 16 || (c.dist < SEE && this.los(c.car, p));
+        c.vis = !c.out && los && c.dist < 85;
+        c.sees = !c.out && los && (!c.dumb || c.dist < 35);
       }
     }
 
@@ -224,7 +311,7 @@ export class City {
       for (const c of this.cops) {
         if (c.state !== 'patrol') continue;
         if (c.sees && H.coolT <= 0 && (off.rate > 0 || off.burst > 0)) {
-          c.sus += (off.rate * dt + off.burst) * (c.dumb ? 0.3 : 1);
+          c.sus += (off.rate * dt + off.burst) * (c.dumb ? 0.3 : NOTICE);
           c.why = off.why || c.why;
         } else c.sus = Math.max(0, c.sus - 0.1 * dt);
         if (c.sus >= 1) {
@@ -248,8 +335,8 @@ export class City {
     const p = this.game.player;
     let rate = 0, why = '';
     const mph = p.speed * MPH;
-    if (mph > SPEED_LIMIT + 10) {
-      rate = (mph - SPEED_LIMIT - 8) / 22;
+    if (mph > SPEED_LIMIT + OVER) {
+      rate = (mph - SPEED_LIMIT - OVER + 2) / 22;
       why = `Speeding, ${Math.round(mph)} in a ${SPEED_LIMIT}`;
     }
     const inCity = Math.abs(p.x) < CITY.half && Math.abs(p.z) < CITY.half;
@@ -341,7 +428,7 @@ export class City {
     cop.car.lightsOn = true;
     const d = cop.drv;
     d.pursuit = true;
-    d.cruise = cop.dumb ? 9 : 14;
+    d.cruise = cop.dumb ? 9 : 16;
     d.target = this.heat.lastSeen || { x: this.game.player.x, z: this.game.player.z };
     d.replanT = 0;
     // The dumb cop: lights on, then a few seconds to put the coffee down and find reverse.
@@ -372,7 +459,7 @@ export class City {
       const d = c.drv;
       // Chase directly while they have you in sight (and briefly after).
       c.chaseHold = c.sees ? 1.2 : (c.chaseHold || 0) - dt;
-      if (c.chaseHold > 0 && c.dist < 80) {
+      if (c.chaseHold > 0 && c.dist < CHASE_D) {
         d.mode = 'chase';
         d.chaseTarget = p;
       } else if (d.mode === 'chase') {
@@ -380,7 +467,7 @@ export class City {
         d.chaseTarget = null;
         d.pts = [];
       }
-      d.aggro = H.level >= 3 ? 1 : H.level === 2 ? 0.45 : 0;
+      d.aggro = c.dumb ? 0 : AGGRO[Math.min(H.level, AGGRO.length) - 1];
       d.target = H.lastSeen;
     }
     H.units = chasers.length;
@@ -394,14 +481,14 @@ export class City {
     } else {
       H.lostT += dt;
       // Radio updates for a few seconds after they lose sight of you.
-      if (H.lostT < 5) H.lastSeen = { x: p.x, z: p.z };
+      if (H.lostT < RADIO_T) H.lastSeen = { x: p.x, z: p.z };
     }
 
     // The longer you run, the more units and the harder they drive.
-    const want = 1 + (H.pursuitT > 15) + (H.pursuitT > 35) + (H.pursuitT > 60);
+    const want = 1 + LEVEL_AT.filter((s) => H.pursuitT > s).length;
     while (H.level < want) {
       H.level++;
-      const n = H.level === 2 ? 1 : 2;
+      const n = BACKUP[H.level - 2];
       for (let k = 0; k < n; k++) this.spawnCop(true, 100, 190);
       this.game.policeEvent('level', { level: H.level });
     }
@@ -415,7 +502,7 @@ export class City {
       if (H.pullT > PULL_T) return this.stopped();
     } else H.pullT = 0;
 
-    if (H.seenOnce && H.lostT > 14 && near > 80) this.calmDown('escaped');
+    if (H.seenOnce && H.lostT > LOSE_T && near > LOSE_D) this.calmDown('escaped');
     // A call nobody could follow up on fizzles out.
     if (!H.seenOnce && H.pursuitT > 50) this.calmDown('escaped');
   }
