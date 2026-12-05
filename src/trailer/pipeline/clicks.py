@@ -22,4 +22,4 @@ if A.grid:
     T0, bpm = map(float, A.grid.split(','))
     s16 = 60 / bpm / 4
     out = [(t, d) for t, d in out if abs(((t - T0) / s16) - round((t - T0) / s16)) * s16 > 0.006]
-print(len(out), 'candidates', out[:40])
+print(len(out), 'candidates', out)

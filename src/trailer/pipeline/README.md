@@ -14,7 +14,33 @@ Output goes to `$TRAILER_ROOT` (default `~/.cache/drunk-nascar-trailer`), outsid
 Run the Python with `python3 -I`. Don't edit anything under `src/` while a capture runs:
 Vite reloads the page and the capture dies.
 
-## v5 (current): the phonk cut
+## v6 (current): v5 with a cold open in the car
+
+The trailer opens with three seconds in the car at the worst of the drive, before the backstory
+(`cut_v6.py`, 33.5 s):
+
+- SHOT #7 at 50 mph, BAC 0.095 and over the limit, with Leo saying "Daddy, please stop drinking!
+  You could crash!".
+- It's cropped to x 0-1515, y 228-1080, so the game's pursuit banner stays out of frame and the
+  BAC, the shot and the caption stay in.
+- The beat plays at full tilt for six beats. On the seventh, it rewinds: the picture runs
+  backwards, the colour drains, and the picture and sound speed up from 1x to 8x. Then it
+  whites out into the morning.
+- From there it's v5. The first backstory shot is 29 frames shorter, so every cut stays on the
+  grid (the drop is at 13.7 s).
+
+`edit6.py OUT.mp4` makes it. It works the same way as `edit5.py` (`STEMS`, `AUDIO_ONLY`, `REMUX`),
+with a `rewind` source in the shot list. Two other changes from `edit5.py`:
+
+- Flashes and bumps land on the frame nearest their beat, so a cut's first frame gets its flash
+  (v5 could miss it by a frame).
+- It repairs two dropped samples in `run_fp`'s sound, at 19.60 s and 19.86 s, just before a swig.
+  Each was a one-sample tick, and v5 had them too. `declick` replaces any sample that jumps away
+  from smooth neighbours and straight back. The swigs' own sharp starts are left alone.
+
+Checks are the same as v5's, but with the grid at `13.7167,140`.
+
+## v5: the phonk cut
 
 v3's story re-cut to a 140 bpm drift-phonk beat, every cut on a beat (`cut_v5.py`, 31 s):
 
