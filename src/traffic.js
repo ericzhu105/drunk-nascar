@@ -358,6 +358,7 @@ export class CityDriver {
 
   drive(vT, dt) {
     const car = this.car, inp = car.input;
+    if (this.maxV) vT = Math.min(vT, this.maxV); // a slow driver never really gets going
     const u = car.u;
     // Stuck against something while trying to go: back up a little.
     this.stuckT = vT > 2 && u < 0.6 ? this.stuckT + dt : 0;
@@ -400,5 +401,15 @@ export class CityDriver {
   hold() {
     const inp = this.car.input;
     inp.throttle = 0; inp.brake = 0; inp.steer = 0; inp.handbrake = 1;
+  }
+
+  // Nobody driving: foot off the gas, the wheel drifting to one side (drift -1 or 1),
+  // rolling on until it stops or hits something.
+  coast(drift) {
+    const car = this.car, inp = car.input;
+    inp.throttle = 0;
+    inp.brake = car.speed < 1 ? 1 : 0.12;
+    inp.handbrake = car.speed < 0.5 ? 1 : 0;
+    inp.steer = clamp(inp.steer * 0.97 + drift * 0.012, -0.45, 0.45);
   }
 }

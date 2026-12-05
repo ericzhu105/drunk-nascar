@@ -1,10 +1,11 @@
-// Shootouts. In a police chase, stop with a unit close by (EXIT_NEAR) and you can get
-// out of the car with a pistol (F; you don't have to). Units pull up, officers get out
-// by their cars and draw on you. They hold fire and shout commands until you threaten
-// them (raise the gun at one of them, or fire); then they fight from behind their cars:
-// down behind the bonnet, up for a burst of two or three, down again, and they duck
-// when rounds come close. They wear vests. Stand there long enough without dropping it
-// and they close in and take you down; G puts the gun down and your hands up.
+// Shootouts. Whenever a cop can see you, you can get out of the car with a pistol (F;
+// you don't have to; moving, you stand on the brake first). Units that see you get out
+// come for you: they pull up, officers get out by their cars and draw on you. They
+// hold fire and shout commands until you threaten them (raise the gun at one of them,
+// or fire); then they fight from behind their cars: down behind the bonnet, up for a
+// burst of two or three, down again, and they duck when rounds come close. They wear
+// vests. Stand there long enough without dropping it and they close in and take you
+// down; G puts the gun down and your hands up.
 //
 // On foot it plays like a third-person shooter: the mouse moves a crosshair fixed in
 // the middle of the screen and the round goes where it points, give or take a spread
@@ -17,6 +18,12 @@
 // boot you can still fire over it. Rounds leave holes in cars and walls, brass flies
 // out of the ejection port, the muzzle flash lights the street, and a near miss cracks
 // past your ear.
+//
+// Out of the car you can also shoot the cops still sitting in their cars: enough rounds
+// into a police car (fewer through the glass) and its driver's out of the chase; the car
+// rolls to a stop with nobody getting out of it. The first cop of the day (city.js
+// spawnDumb) is the dumb one: slow to notice, slow to get out, a poor shot, alone, and
+// backup takes its time.
 //
 // You on foot are the parent from the opening scene, the same body that sits in the
 // driver's seat. The officers are built in code (people.js) in navy uniforms and caps.
@@ -65,6 +72,17 @@ const MAX_COPS = 6;
 
 const ORDERS = ['Police! Drop the gun!', 'Drop it! Drop the weapon now!', 'Put it on the ground! Do it now!', "Hands where I can see them!", "Don't do it! Put it down!", 'Get on the ground!'];
 const SHOUTS = { fired: ['Shots fired! Shots fired!', 'Taking fire!'], raised: ["Gun's coming up! Drop it!", "Gun! Don't do it!"], down: ['Officer down! Officer down!', 'Officer down, send backup!'], reload: ['Reloading!', 'Cover me, reloading!'], cuff: ['Stay down! Hands behind your back!', "Don't move!"] };
+// The dumb cop, when he's the only one there.
+const DUMB = {
+  orders: ['Uh... police! Freeze! Or... stop!', 'Hold on, I just got my coffee!', 'Sir! Sir! Stop... being drunk!', 'Okay, nobody move! Including me!', 'Is that a real gun? Put it down!'],
+  fired: ['Whoa whoa whoa!', 'Hey! That almost hit me!'],
+  raised: ["Don't point that at me!", 'Hey! Hey! Easy!'],
+  reload: ['How do you reload this thing?', 'Hold on, hold on!'],
+  cuff: ['Okay, uh, stay down! Please!', "Don't move! I mean it!"],
+};
+// Rounds into a police car before it's out of the chase (a hit through the glass counts
+// more); the dumb cop's car takes fewer.
+const UNIT_HITS = 5, DUMB_HITS = 3;
 
 // ---------------------------------------------------------------- looks
 
@@ -133,7 +151,8 @@ function dressGun(g, F) {
   for (const name of ['frame', 'hammer', 'trigger']) if (GUN.parts[name]) g.add(fit(GUN.parts[name]));
   if (GUN.parts.slide) g.userData.slide.add(fit(GUN.parts.slide));
   g.userData.boxes.visible = false;
-  g.userData.muzzle.position.set(0, 0.064 + F.y, 0.112 + F.z);
+  // The model's slide stops short of the barrel, which ends 17.6 cm ahead.
+  g.userData.muzzle.position.set(0, 0.06 + F.y, 0.178 + F.z);
 }
 
 function pistol(P) {
@@ -251,10 +270,12 @@ function radialTex(stops, star = 0) {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d');
-  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  // Drawn round the middle. The gradient lives in the same (moved) coordinates, so it
+  // has to be made after the move, centred on 0, 0.
+  g.translate(32, 32);
+  const r = g.createRadialGradient(0, 0, 0, 0, 0, 32);
   for (const [at, col] of stops) r.addColorStop(at, col);
   g.fillStyle = r;
-  g.translate(32, 32);
   for (let k = 0; k < star; k++) {
     g.rotate(TAU / star);
     g.beginPath();
@@ -530,7 +551,7 @@ export class Shootout {
     }
     if (this.gun) this.gun.visible = false;
     if (this.dropped) this.dropped.removeFromParent();
-    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '' });
+    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0 });
     this.me.hp = MY_HP;
     this.me.mag = MAG;
     this.me.crouch = 0;
@@ -543,6 +564,13 @@ export class Shootout {
 
   say(text) {
     this.g.hud.kidLine('Officer', text, '#8fb0ff');
+  }
+
+  // A line to shout: the dumb cop's version when he's the only officer standing.
+  line(kind) {
+    const up = this.cops.filter((o) => o.hp > 0);
+    const dumb = up.length > 0 && up.every((o) => o.dumb);
+    return pick(dumb && DUMB[kind] ? DUMB[kind] : kind === 'orders' ? ORDERS : SHOUTS[kind]);
   }
 
   // ---------------------------------------------------------------- officers
@@ -559,7 +587,7 @@ export class Shootout {
         if (m.isMesh) m.castShadow = true;
       });
     }
-    Object.assign(o, { hp: 100, state: 'exit', t: 0, fireT: 0, moveT: rand(6, 10), hitT: 0, ph: 0, speed: 0, losT: 0, fall: 0, side: 1, aim: 0, crouch: 0, mode: 'cover', modeT: rand(0.2, 1), burst: 0, ammo: COP_MAG, reloadT: 0, supT: 0, kick: 0, limp: false, spot: null, yaw: undefined, stepK: -1, opened: false, fell: false });
+    Object.assign(o, { hp: 100, state: 'exit', t: 0, fireT: 0, moveT: rand(6, 10), hitT: 0, ph: 0, speed: 0, losT: 0, fall: 0, side: 1, aim: 0, crouch: 0, mode: 'cover', modeT: rand(0.2, 1), burst: 0, ammo: COP_MAG, reloadT: 0, supT: 0, kick: 0, limp: false, spot: null, yaw: undefined, stepK: -1, opened: false, fell: false, dumb: false });
     this.g.scene.add(o.P.root);
     return o;
   }
@@ -574,13 +602,21 @@ export class Shootout {
     c.parked = true;
     c.drv.hold();
     const alive = this.cops.filter((o) => o.hp > 0).length;
-    const n = Math.min(this.threat || Math.random() < 0.5 ? 2 : 1, MAX_COPS - alive);
+    const n = Math.min(c.dumb ? 1 : this.threat || Math.random() < 0.5 ? 2 : 1, MAX_COPS - alive);
     c.crew = [];
     for (let k = 0; k < n; k++) {
       const o = this.officer();
       o.cop = c;
       o.side = k === 0 ? 1 : -1; // driver (car's left, +x), then passenger
       o.t = -k * 0.35;
+      if (c.dumb) {
+        // He takes his time getting out, and there isn't much fight in him. Nobody's in
+        // a hurry to back him up, either.
+        o.dumb = true;
+        o.hp = 70;
+        o.t = -1.2;
+        this.spawnT = Math.max(this.spawnT, 20);
+      }
       this.toWorld(c.car, o.side * 0.95, -0.25, o);
       o.y = c.car.visY;
       c.crew.push(o);
@@ -749,7 +785,7 @@ export class Shootout {
       this.markT = 0.2;
       this.markKill = H.who.hp <= 0;
       g.audio.hitmark?.(this.markKill);
-    }
+    } else if (H.kind === 'car' && H.car.isCop) this.hitUnit(H, d);
     // Rounds that go close make officers duck.
     for (const o of this.cops) if (o.hp > 0 && o !== H.who && missBy(m, d, H.t, o.x, o.y + 1.2 - DUCK * o.crouch, o.z) < 1.6) o.supT = rand(1.2, 2.4);
     if (!this.fired) {
@@ -765,11 +801,37 @@ export class Shootout {
     if (me.mag === 0) this.reload();
   }
 
+  // A round into a police car with its driver still at the wheel (driving, or the dumb
+  // cop dozing): enough of them, fewer through the glass, and he's out. The car rolls to
+  // a stop and nobody gets out of it. Pulled up, through the glass it finds whoever is
+  // still in their seat.
+  hitUnit(H, d) {
+    const g = this.g, u = g.city.cops.find((k) => k.car === H.car);
+    if (!u || u.out) return;
+    const glass = H.part === 1 && H.y > H.car.visY + 0.95;
+    if (u.parked) {
+      const o = glass && u.crew && u.crew.find((k) => k.hp > 0 && k.state === 'exit' && k.t <= 0.2);
+      if (!o) return;
+      this.hurtCop(o, H, d, 55);
+      this.markT = 0.2;
+      this.markKill = o.hp <= 0;
+      g.audio.hitmark?.(this.markKill);
+      return;
+    }
+    u.hits = (u.hits || 0) + (glass ? 1.6 : 1);
+    this.markT = 0.2;
+    this.markKill = u.hits >= (u.dumb ? DUMB_HITS : UNIT_HITS);
+    g.audio.hitmark?.(this.markKill);
+    if (!this.markKill) return;
+    g.city.unitDown(u);
+    g.hud.message('UNIT DOWN', 'That car is out of the chase.', 1.8, 'police');
+  }
+
   makeThreat(why) {
     if (this.threat) return;
     this.threat = true;
     this.surrendered = false;
-    if (this.cops.some((o) => o.hp > 0) && SHOUTS[why]) this.say(pick(SHOUTS[why]));
+    if (this.cops.some((o) => o.hp > 0) && SHOUTS[why]) this.say(this.line(why));
   }
 
   reload() {
@@ -780,10 +842,12 @@ export class Shootout {
 
   // Officers wear vests: rounds to the chest knock them back but don't put them down
   // until the third or fourth; legs put them on the ground faster; the head at once.
-  hurtCop(o, H, d) {
-    const rel = (H.y - o.y) / (NECK - DUCK * o.crouch);
-    const dmg = H.head ? 100 : rel < 0.58 ? 40 : rand(20, 26);
-    if (!H.head && rel < 0.58) o.limp = true;
+  hurtCop(o, H, d, dmg = 0) {
+    if (!dmg) {
+      const rel = (H.y - o.y) / (NECK - DUCK * o.crouch);
+      dmg = H.head ? 100 : rel < 0.58 ? 40 : rand(20, 26);
+      if (!H.head && rel < 0.58) o.limp = true;
+    }
     o.hp -= dmg;
     o.hitT = 0.35;
     o.supT = Math.max(o.supT, 1.2);
@@ -795,17 +859,18 @@ export class Shootout {
     o.yaw = Math.atan2(-d.x, -d.z); // falls away from the shot
     this.downed++;
     const c = o.cop;
-    if (c && c.crew.every((k) => k.hp <= 0)) c.state = 'abandoned'; // the car stays, lights on
-    if (this.cops.some((k) => k.hp > 0)) this.say(pick(SHOUTS.down));
+    if (c && c.crew && c.crew.every((k) => k.hp <= 0)) c.state = 'abandoned'; // the car stays, lights on
+    if (this.cops.some((k) => k.hp > 0)) this.say(this.line('down'));
   }
 
-  // An officer shoots at you.
+  // An officer shoots at you (the dumb cop barely aims).
   copFire(o) {
     const me = this.me, g = this.g;
     const m = o.gun.userData.muzzle.getWorldPosition(_o);
     const d = this.aimAt(m, me, o, _v2);
     const dd = dist(o, me);
-    this.spread(d, 0.04 + dd * 0.0016 + (me.speed > 0.6 ? 0.03 : 0) + (me.speed > 3 ? 0.035 : 0) + (o.limp ? 0.02 : 0) + o.kick * 0.03);
+    const sig = 0.04 + dd * 0.0016 + (me.speed > 0.6 ? 0.03 : 0) + (me.speed > 3 ? 0.035 : 0) + (o.limp ? 0.02 : 0) + o.kick * 0.03;
+    this.spread(d, o.dumb ? sig * 2.2 + 0.03 : sig);
     const H = this.cast(m.x, m.y, m.z, d.x, d.y, d.z, 120, o, { cops: false });
     this.shot(o.gun, m, d, H, dd);
     o.kick = 1;
@@ -876,11 +941,12 @@ export class Shootout {
 
   // ---------------------------------------------------------------- getting out and in
 
+  // You can get out whenever a cop can see you: a unit in sight (city.js keeps `vis`
+  // current) or an officer on foot close by. Moving, F stands on the brake first.
   canExit() {
     const g = this.g, p = g.player;
     if (this.active || !p || g.cine || p.wrecked || !(g.mode === 'sim' || g.mode === 'drive') || !p.mesh.kids) return false;
-    if (p.speed > 2.5) return false;
-    for (const c of g.city.cops) if ((c.state === 'pursuit' || c.parked) && dist(c.car, p) < EXIT_NEAR) return true;
+    for (const c of g.city.cops) if (!c.out && (c.vis || ((c.state === 'pursuit' || c.parked) && dist(c.car, p) < EXIT_NEAR))) return true;
     return this.cops.some((o) => o.hp > 0 && dist(o, p) < 30);
   }
 
@@ -922,6 +988,13 @@ export class Shootout {
     this.showHud(true);
     this.prompt('');
     g.talk.say('out', { force: true });
+    // Any unit that can see you get out with a gun comes for you.
+    const city = g.city;
+    for (const c of city.cops) {
+      if (c.state !== 'patrol' || !c.vis || c.out) continue;
+      if (city.heat.level === 0) city.startPursuit(c, 'Man with a gun');
+      else city.joinPursuit(c);
+    }
   }
 
   canEnter() {
@@ -970,9 +1043,21 @@ export class Shootout {
     if (this.reloadT > 0 && (this.reloadT -= dt) <= 0) this.me.mag = MAG;
 
     if (!this.active) {
+      const p = g.player;
+      if (this.bail && (!live || !p || p.wrecked || g.cine)) this.bail = 0;
       const can = live && this.canExit();
-      this.prompt(can ? 'Get out' : '');
-      if (can && inp.hit('KeyF')) this.exit();
+      if (this.bail) {
+        // F while moving: game.js stands on the brake; out as soon as it's slow enough.
+        this.bail += dt;
+        if (p.speed <= 2.5 || this.bail > 4) {
+          this.bail = 0;
+          this.exit();
+        }
+      } else if (can && inp.hit('KeyF')) {
+        if (p.speed <= 2.5) this.exit();
+        else this.bail = 1e-3;
+      }
+      if (!this.active) this.prompt(can && !this.bail ? 'Get out' : '');
     }
     if (this.active) this.updateMe(dt, live);
     this.updatePolice(dt);
@@ -985,7 +1070,7 @@ export class Shootout {
         this.standT += dt;
         if ((this.cmdT -= dt) <= 0) {
           this.cmdT = rand(2.8, 3.8);
-          this.say(this.standT > STANDOFF ? pick(SHOUTS.cuff) : pick(ORDERS));
+          this.say(this.line(this.standT > STANDOFF ? 'cuff' : 'orders'));
         }
       }
       this.updateHud();
@@ -1252,8 +1337,9 @@ export class Shootout {
     let rolling = 0;
     for (const c of city.cops) {
       if (c.parked || c.state !== 'pursuit') continue;
-      const d = c.drv, dd = dist(c.car, me);
       rolling++;
+      if (c.idle) continue; // the dumb cop dozes a moment before he does anything
+      const d = c.drv, dd = dist(c.car, me);
       d.aggro = 0;
       if (dd < 120) {
         d.mode = 'chase';
@@ -1312,8 +1398,9 @@ export class Shootout {
       }
       P.root.visible = true;
       if (o.state === 'exit') {
-        // Out of the door and a step away from the car, drawing.
-        const u = smooth(o.t / 0.7);
+        // Out of the door and a step away from the car, drawing (the dumb cop fumbles).
+        const T = o.dumb ? 1.7 : 0.7;
+        const u = smooth(o.t / T);
         this.toWorld(c.car, o.side * lerp(0.95, 1.6, u), -0.25, o);
         if (!o.opened) {
           o.opened = true;
@@ -1323,13 +1410,13 @@ export class Shootout {
         aim = u;
         crouch = 0.3 * (1 - u);
         if (o.yaw === undefined) o.yaw = face;
-        if (o.t >= 0.7) {
+        if (o.t >= T) {
           o.state = 'fight';
           this.pickSpot(o);
-          o.t = 0.7;
+          o.t = T;
           if (!this.warned) {
             this.warned = true;
-            this.say(pick(ORDERS));
+            this.say(this.line('orders'));
             this.cmdT = 3;
           }
         }
@@ -1397,7 +1484,7 @@ export class Shootout {
       const sp = o.spot, dd = Math.hypot(sp.x - o.x, sp.z - o.z);
       if (dd > 0.3) {
         run = dd > 3 && !o.limp;
-        speed = Math.min(run ? 3.8 : o.limp ? 0.9 : 1.5, dd * 2.5);
+        speed = Math.min(run ? 3.8 : o.limp ? 0.9 : 1.5, dd * 2.5) * (o.dumb ? 0.6 : 1);
         o.x += ((sp.x - o.x) / dd) * speed * dt;
         o.z += ((sp.z - o.z) / dd) * speed * dt;
         return { speed, run, aim: run ? 0.35 : 0.9, crouch: this.threat ? 0.3 : 0 };
@@ -1419,8 +1506,8 @@ export class Shootout {
       if ((o.modeT -= dt) <= 0) {
         o.mode = 'peek';
         o.modeT = rand(1.3, 2.3);
-        o.burst = Math.random() < 0.5 ? 2 : 3;
-        o.fireT = rand(0.3, 0.5); // up, find you, then fire
+        o.burst = o.dumb ? (Math.random() < 0.5 ? 1 : 2) : Math.random() < 0.5 ? 2 : 3;
+        o.fireT = o.dumb ? rand(0.6, 1) : rand(0.3, 0.5); // up, find you, then fire
       }
       crouch = 1;
       aim = 0.5;
@@ -1431,15 +1518,15 @@ export class Shootout {
         this.copFire(o);
         o.burst--;
         o.ammo--;
-        o.fireT = rand(0.2, 0.32);
+        o.fireT = o.dumb ? rand(0.45, 0.8) : rand(0.2, 0.32);
         if (o.ammo <= 0) {
-          o.reloadT = COP_RELOAD;
-          if (Math.random() < 0.6) this.say(pick(SHOUTS.reload));
+          o.reloadT = COP_RELOAD * (o.dumb ? 1.8 : 1);
+          if (Math.random() < 0.6) this.say(o.dumb ? pick(DUMB.reload) : pick(SHOUTS.reload));
         }
       }
       if (o.burst <= 0 || o.modeT <= 0) {
         o.mode = 'cover';
-        o.modeT = rand(0.9, 2.4) * (o.hp < 50 ? 1.6 : 1);
+        o.modeT = rand(0.9, 2.4) * (o.hp < 50 ? 1.6 : 1) * (o.dumb ? 1.6 : 1);
       }
     }
     return { speed, run, aim, crouch };

@@ -114,6 +114,21 @@ export class City {
     return cop;
   }
 
+  // The first cop of the day: parked on the grass across the road from the house, half
+  // asleep. He only notices what happens right in front of him, takes a few seconds to
+  // get going once he does, and never drives fast.
+  spawnDumb(x, z, yaw) {
+    const car = this.game.spawnCity('police', 0x15171b);
+    car.power = 210000;
+    car.isCop = true;
+    car.place(x, z, yaw);
+    const drv = new CityDriver(car, { cop: true, cruise: 9 });
+    drv.maxV = 16;
+    const cop = { car, drv, sus: 0, state: 'patrol', sees: false, vis: false, dist: 999, why: '', backup: false, dumb: true, idle: true };
+    this.cops.push(cop);
+    return cop;
+  }
+
   remove(list, item) {
     list.splice(list.indexOf(item), 1);
     this.game.removeCar(item.car);
@@ -125,8 +140,14 @@ export class City {
     if (!this.active) return;
     const g = this.game, p = g.player, cars = g.cars;
     for (const d of this.civs) d.update(dt, t, cars);
-    // Units whose officers are out on foot (shootout.js) stay put.
-    for (const c of this.cops) c.parked ? c.drv.hold() : c.drv.update(dt, t, cars);
+    // Units whose officers are out on foot (shootout.js) stay put, and so does the dumb
+    // cop until he wakes up. A unit whose driver was shot rolls on with nobody driving.
+    for (const c of this.cops) {
+      if (c.wakeT > 0 && (c.wakeT -= dt) <= 0) c.idle = false;
+      if (c.out) c.drv.coast(c.drift);
+      else if (c.parked || c.idle) c.drv.hold();
+      else c.drv.update(dt, t, cars);
+    }
     if (!p) return;
 
     // Recycle traffic that's far behind, wrecked out of sight, or lost.
@@ -155,7 +176,7 @@ export class City {
         }
       }
     }
-    const patrols = this.cops.filter((c) => c.state === 'patrol' || (c.state === 'pursuit' && !c.backup)).length;
+    const patrols = this.cops.filter((c) => !c.dumb && (c.state === 'patrol' || (c.state === 'pursuit' && !c.backup))).length;
     if (patrols < this.nCops) this.spawnCop(false, 90, 200);
     this.yieldToSirens();
 
@@ -189,7 +210,12 @@ export class City {
     if (doLos) this.losT = 0.12;
     for (const c of this.cops) {
       c.dist = dist(c.car, p);
-      if (doLos) c.sees = c.dist < 16 || (c.dist < 85 && this.los(c.car, p));
+      if (doLos) {
+        // vis: you and the unit can see each other (so you can get out and face them).
+        // A shot-up unit sees nothing; the dumb cop only notices what's close.
+        c.vis = !c.out && (c.dist < 16 || (c.dist < 85 && this.los(c.car, p)));
+        c.sees = c.vis && (!c.dumb || c.dist < 35);
+      }
     }
 
     if (H.level === 0) {
@@ -198,7 +224,7 @@ export class City {
       for (const c of this.cops) {
         if (c.state !== 'patrol') continue;
         if (c.sees && H.coolT <= 0 && (off.rate > 0 || off.burst > 0)) {
-          c.sus += off.rate * dt + off.burst;
+          c.sus += (off.rate * dt + off.burst) * (c.dumb ? 0.3 : 1);
           c.why = off.why || c.why;
         } else c.sus = Math.max(0, c.sus - 0.1 * dt);
         if (c.sus >= 1) {
@@ -315,9 +341,24 @@ export class City {
     cop.car.lightsOn = true;
     const d = cop.drv;
     d.pursuit = true;
-    d.cruise = 14;
+    d.cruise = cop.dumb ? 9 : 14;
     d.target = this.heat.lastSeen || { x: this.game.player.x, z: this.game.player.z };
     d.replanT = 0;
+    // The dumb cop: lights on, then a few seconds to put the coffee down and find reverse.
+    if (cop.idle && !cop.wakeT) cop.wakeT = 2.5;
+  }
+
+  // A unit whose driver you shot through the glass (shootout.js, on foot): out of the
+  // chase, rolling to a stop with its lights still on.
+  unitDown(c) {
+    c.out = true;
+    c.state = 'abandoned';
+    c.vis = c.sees = false;
+    c.drift = Math.random() < 0.5 ? -1 : 1;
+    const d = c.drv;
+    d.pursuit = false;
+    d.mode = 'route';
+    d.chaseTarget = null;
   }
 
   pursue(dt) {
@@ -403,7 +444,7 @@ export class City {
       d.chaseTarget = null;
       d.target = null;
       d.aggro = 0;
-      d.cruise = 12;
+      d.cruise = c.dumb ? 9 : 12;
       d.pts = [];
       c.sus = 0;
     }

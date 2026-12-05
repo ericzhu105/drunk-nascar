@@ -46,6 +46,9 @@ export const PARKING = {
 export const HOME = { x: -188.5, z: -230.5 }; // kerb in front of the house, on the north ring road
 // The school run starts at the house, pulling away east along the ring road.
 export const HOME_START = { x: -188.5, z: -230.5, yaw: Math.PI / 2 };
+// The dumb cop's car: on the grass across the road from the house, a little way ahead,
+// nose to the road like a speed trap.
+export const DUMB_COP = { x: -172, z: -243.6, yaw: -0.45 };
 // Maple Street Preschool faces west onto the x = 156 avenue. SCHOOL is the middle of
 // the yellow drop-off lane at its kerb; stopping anywhere in DROPOFF (the avenue in
 // front of the school, either side) counts as dropping the kids off.
