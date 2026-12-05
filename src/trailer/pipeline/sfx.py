@@ -1,4 +1,5 @@
-# Re-render a take's game sound offline: python3 -I sfx.py FRAMES_DIR [--len SECS]
+# Re-render a take's game sound offline: python3 -I sfx.py FRAMES_DIR [--len SECS] [--clear]
+# --clear: keep the drink's low-pass muffle open (crisper effects for the trailer).
 # Replays every logged call into the game's own Audio class (its real init() graph) on an
 # OfflineAudioContext, with the shot camera as the listener, and writes FRAMES_DIR/sfx.wav
 # (t = 0 is the take's first frame).
@@ -9,6 +10,7 @@ from cdp import CDP
 ap = argparse.ArgumentParser()
 ap.add_argument('dir')
 ap.add_argument('--len', type=float, default=None)
+ap.add_argument('--clear', action='store_true')
 a = ap.parse_args()
 SR = 48000
 Q = 128 / SR
@@ -22,6 +24,8 @@ for c in cams:
     q = max(1, round(c[0] / Q))
     groups.setdefault(q, [None, []])[0] = c[1:]
 for e in log:
+    if a.clear and e['k'] == 'update' and len(e['a']) > 2 and isinstance(e['a'][2], (int, float)):
+        e['a'][2] = min(e['a'][2], 0.03)
     q = max(1, round(e['t'] / Q))
     groups.setdefault(q, [None, []])[1].append([e['k'], e['a']])
 plan = sorted([q, g[0], g[1]] for q, g in groups.items() if q * Q < length - 0.05)

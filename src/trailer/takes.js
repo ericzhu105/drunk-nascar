@@ -17,7 +17,7 @@ export function attached(T, pos, at, fov, o = {}) {
     }
     if (o.shake) P.add(T.hand(t * (o.hz || 1) + (o.ph || 0), o.shake));
     T.look(P, A, typeof fov === 'function' ? fov(t) : fov, o.roll || 0);
-    return { cockpit: !!o.cockpit, front: o.front, drink: o.drink ?? false, fx: o.fx };
+    return { cockpit: !!o.cockpit, front: o.front, drink: o.drink ?? false, fx: o.fx, dark: o.dark, after: false };
   };
 }
 // Fixed in the world, panning to keep the car in frame.
@@ -29,7 +29,7 @@ export function fixed(T, pos, fov, o = {}) {
     const P = T.V(...(typeof pos === 'function' ? pos(t) : pos));
     if (o.shake) P.add(T.hand(t * (o.hz || 1), o.shake));
     T.look(P, A, typeof fov === 'function' ? fov(t) : fov, o.roll || 0);
-    return { cockpit: false, drink: false, fx: o.fx };
+    return { cockpit: false, drink: false, fx: o.fx, dark: o.dark, after: false };
   };
 }
 const game = () => ({}); // leave the game's own camera alone
@@ -88,6 +88,35 @@ export const TAKES = {
     done: (t) => t > 15.5,
   },
 
+  // The run as you'd play it on a computer: the opening scene, then the game's own camera
+  // (cams 'fp': first person, 'tp': the chase cam) and HUD, the shots on the game's own
+  // timer. Autopilot at the wheel, through the drunk filter.
+  play: {
+    async setup(T, o) {
+      this.T = T;
+      this.o = o;
+      this.go = null;
+      T.flag('tl-nolb', false);
+      T.flag('tl-nokeys', !!o.nokeys);
+      T.flag('tl-noact', false);
+      T.hud(true);
+      g.startSim();
+      T.recStart();
+      const fx = o.fx ?? 0.75;
+      T.camera(() => (this.go === null ? {} : { fx, dark: o.dark ?? 0.8, after: false }));
+    },
+    pre(dt, t) {
+      if (this.go === null && g.mode === 'sim') {
+        this.go = t;
+        g.rig.set(this.o.cams === 'tp' ? 'chase' : 'cockpit', g.player);
+        this.T.setAuto({ cruise: this.o.cruise ?? 17, target: SCHOOL_AT, pursuit: this.o.fast !== false });
+      }
+    },
+    done(t) {
+      return this.go !== null && t - this.go > (this.o.len ?? 32);
+    },
+  },
+
   // Test: autopilot and a reel of camera styles.
   drive: {
     async setup(T) {
@@ -124,7 +153,9 @@ export const TAKES = {
   chase: {
     async setup(T, o) {
       const cams = o.cams || 'ext';
+      const gameCam = cams === 'fp' || cams === 'tp';
       stage(T, { x: -1.75, z: -215, yaw: 0, speed: 23, bac: 0.14, shots: 12, traffic: 14 });
+      if (gameCam) gameView(T, cams, o);
       this.cop = chaser(T, 18);
       T.setAuto({ cruise: 19, target: { x: 0, z: 240 }, pursuit: true });
       this.ev = {};
@@ -135,11 +166,12 @@ export const TAKES = {
       T.camera((t, dt) => {
         const ev = self.ev;
         if (cams === 'int') return (self.kc ||= kidsCam(T))(t, dt);
+        if (gameCam) return { fx: ev.out === undefined ? o.fx ?? 0.5 : o.fxOut ?? 0.35, dark: o.dark ?? 0.6, after: false };
         if (ev.out !== undefined) {
           const u = t - ev.out;
-          if (u < 2.6) return { fx: 0.55 }; // the game's own view of him getting out
+          if (u < 2.6) return { fx: 0.45, after: false }; // the game's own view of him getting out
           if (u < 6.2) return (self.wide ||= standoffWide(T, self))(t, dt);
-          return { fx: 0.45 }; // over his shoulder, gun up
+          return { fx: 0.35, after: false }; // over his shoulder, gun up
         }
         if (t < 3.2) return (self.c1 ||= fixed(T, [-6.6, 0.45, -140], 26, { aim: [0, 0.7, 1.5], pan: 8, fx: 0.15 }))(t, dt);
         if (t < 6.4) return (self.c2 ||= attached(T, [0.45, 1.95, -0.6], [0, 1.2, 30], 48, { car: cop, lag: 6, shake: 0.02, fx: 0.15 }))(t, dt);
@@ -180,6 +212,7 @@ export const TAKES = {
   crash: {
     async setup(T, o) {
       const cams = o.cams || 'ext';
+      this.o = o;
       T.flag('tl-notalk', o.talk === false);
       stage(T, { x: 70, z: -83.25, yaw: -Math.PI / 2, speed: o.speed ?? 31, bac: 0.19, shots: 20, traffic: o.traffic ?? 10 });
       T.setAuto({ cruise: 19, target: { x: -234, z: -78 }, pursuit: true });
@@ -199,7 +232,8 @@ export const TAKES = {
       const self = this;
       const imp = g.impair, proc = imp.process.bind(imp);
       imp.process = (raw, dt, bac) => (self.direct ? Object.assign({}, raw) : proc(raw, dt, bac));
-      if (cams === 'pov') g.rig.set('cockpit', g.player);
+      const gameCam = cams === 'pov' || cams === 'tp';
+      if (gameCam) gameView(T, cams === 'pov' ? 'fp' : 'tp', o);
       const views = {
         ext: () => fixed(T, o.cpos || [-17.5, 0.42, -88.6], o.fov || 30, { aim: [0, 0.6, 1.0], pan: 7, fx: 0.15 }),
         side: () => fixed(T, o.cpos || [-11.4, 0.5, -95.5], o.fov || 42, { aim: [0, 0.6, 0.5], pan: 6, fx: 0.15 }),
@@ -207,7 +241,7 @@ export const TAKES = {
       };
       T.recStart();
       T.camera((t, dt) => {
-        if (cams === 'pov') return {};
+        if (gameCam) return { fx: o.fx ?? 0.5, dark: o.dark ?? 0.5, after: false };
         return (self.cv ||= views[cams]())(t, dt);
       });
     },
@@ -224,13 +258,21 @@ export const TAKES = {
       }
     },
     done(t) {
-      return this.hitT !== null && t - this.hitT > 3.4;
+      return this.hitT !== null && t - this.hitT > (this.o.tail ?? 3.4);
     },
   },
 };
+// The game's own camera and HUD, as a player sees it: 'fp' first person, 'tp' the chase cam.
+function gameView(T, cams, o = {}) {
+  T.hud(true);
+  T.flag('tl-noact', false);
+  T.flag('tl-nokeys', !!o.nokeys);
+  g.hud.message('', '', 0);
+  g.rig.set(cams === 'fp' ? 'cockpit' : 'chase', g.player);
+}
 // Looking back at the kids from the front passenger side, lights and all.
 function kidsCam(T) {
-  return attached(T, [0.1, 1.2, -0.15], [0, 1.12, -1.05], 62, { cockpit: true, front: false, fx: 0.6, shake: 0.012, hz: 2 });
+  return attached(T, [0.1, 1.2, -0.15], [0, 1.12, -1.05], 62, { cockpit: true, front: false, fx: 0.4, dark: 0.7, shake: 0.012, hz: 2 });
 }
 // Side-on wide of the standoff: Dad by his car, the unit behind, a slow push in.
 function standoffWide(T, self) {
@@ -249,7 +291,7 @@ function standoffWide(T, self) {
     }
     const P = P0.clone().lerp(A0, 0.14 * T.smooth((t - t0) / 3.6));
     T.look(P, A0, 36);
-    return { cockpit: false, drink: false, fx: 0.2 };
+    return { cockpit: false, drink: false, fx: 0.2, after: false };
   };
 }
 // Wheel position that steers a car at a world point (pure pursuit, as the city drivers do).

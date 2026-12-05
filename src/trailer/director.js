@@ -1,9 +1,10 @@
 // Trailer capture director (dev only, never shipped). Loaded into a running game by
-// the capture script with virtual time on (__vt). Each output frame is 8 game steps
-// of 1/240 s; the first 4 are drawn and averaged (a 180-degree shutter) into a 2D
-// canvas laid over the game's canvas, so the screenshot gets motion blur and the
-// HTML overlays on top. Shots (takes) are small scripts: setup, per-step actions and
-// a camera. Every call into the game's Audio is logged for an offline re-render.
+// the capture script with virtual time on (__vt). Each output frame is SUB game steps
+// of 1/240 s (8 at 30 fps, 4 at 60, set with rate()); the first EXPO are drawn and
+// averaged (a 180-degree shutter) into a 2D canvas laid over the game's canvas, so the
+// screenshot gets motion blur and the HTML overlays on top. Shots (takes) are small
+// scripts: setup, per-step actions and a camera. Every call into the game's Audio is
+// logged for an offline re-render.
 import * as THREE from 'three';
 import { CityDriver } from '../traffic.js';
 import * as R from '../roads.js';
@@ -13,7 +14,8 @@ import { visuals } from '../drunk.js';
 
 const g = window.__game, VT = window.__vt, renderer = window.__renderer;
 const cam = g.rig.camera;
-const STEP = 1 / 240, SUB = 8, EXPO = 4;
+const STEP = 1 / 240;
+let SUB = 8, EXPO = 4;
 const FXU = ['uDouble', 'uBlur', 'uWarp', 'uVignette', 'uDesat', 'uChroma', 'uHit', 'uDark'];
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const clamp01 = (t) => clamp(t, 0, 1);
@@ -25,7 +27,8 @@ const _v = V(), _w = V(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(),
 // ------------------------------------------------------------------ page
 const css = document.createElement('style');
 css.textContent = `
-  #intro .lb, #intro-skip, #cine-skip, #fps, #keys, #cam-label, #act { display: none !important; }
+  #intro-skip, #cine-skip, #fps, #cam-label { display: none !important; }
+  body.tl-nolb #intro .lb, body.tl-nokeys #keys, body.tl-noact #act { display: none !important; }
   body.tl-nohud #hud { display: none !important; }
   body.tl-notalk #talk { display: none !important; }
   body.tl-nocine #cine { display: none !important; }
@@ -34,6 +37,7 @@ css.textContent = `
   #tl-acc { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; }
 `;
 document.head.appendChild(css);
+document.body.classList.add('tl-nolb', 'tl-nokeys', 'tl-noact');
 const glc = renderer.domElement;
 const acc = document.createElement('canvas');
 acc.id = 'tl-acc';
@@ -175,6 +179,12 @@ const TL = (window.__tl = {
   hud(on) {
     document.body.classList.toggle('tl-nohud', !on);
   },
+  // Output frame rate: 30 (8 steps a frame, 4 drawn) or 60 (4 steps, 2 drawn).
+  rate(fps, expo) {
+    SUB = Math.round(240 / fps);
+    EXPO = expo ?? Math.max(1, SUB / 2);
+    return [SUB, EXPO];
+  },
   flag(name, on) {
     document.body.classList.toggle(name, !!on);
   },
@@ -212,7 +222,12 @@ function sub(render) {
       fx = { after: g.afterPass.enabled };
       for (const k of FXU) fx[k] = u[k].value;
       for (const k of FXU) if (k !== 'uDark' && k !== 'uHit') u[k].value *= r.fx;
+      if (r.dark !== undefined) u.uDark.value *= r.dark;
       if (r.fx < 0.5) g.afterPass.enabled = false;
+    }
+    if (r.after === false) {
+      if (!fx) fx = { after: g.afterPass.enabled, keep: true };
+      g.afterPass.enabled = false;
     }
   }
   cam.updateMatrixWorld();
@@ -222,7 +237,7 @@ function sub(render) {
   if (drink) g.drinkPass.enabled = true;
   if (fx) {
     const u = g.drunkPass.uniforms;
-    for (const k of FXU) u[k].value = fx[k];
+    if (!fx.keep) for (const k of FXU) u[k].value = fx[k];
     g.afterPass.enabled = fx.after;
   }
   if (view) {
@@ -246,7 +261,7 @@ TL.skip = (secs) => {
   VT.syncAnims();
 };
 
-// One output frame (1/30 s): returns a little status for the log.
+// One output frame (SUB steps): returns a little status for the log.
 TL.frame = () => {
   fitAcc();
   for (let k = 0; k < SUB; k++) {
@@ -261,7 +276,7 @@ TL.frame = () => {
   VT.syncAnims();
   TL.frameN++;
   const p = g.player;
-  return { f: TL.frameN, t: +TL.t.toFixed(3), mode: g.mode, bac: +g.drunk.bac.toFixed(3), mph: p ? Math.round(p.speed * 2.237) : 0, x: p ? +p.x.toFixed(1) : 0, z: p ? +p.z.toFixed(1) : 0, done: !!(TL.take && TL.take.done && TL.take.done(TL.t)) };
+  return { f: TL.frameN, t: +TL.t.toFixed(3), mode: g.mode, cam: g.rig.mode, bac: +g.drunk.bac.toFixed(3), mph: p ? Math.round(p.speed * 2.237) : 0, x: p ? +p.x.toFixed(1) : 0, z: p ? +p.z.toFixed(1) : 0, swig: !!g.swig, cine: !!g.cine, chase: !!(g.city && g.city.cops.some((c) => c.state === 'pursuit')), done: !!(TL.take && TL.take.done && TL.take.done(TL.t)) };
 };
 
 // Start recording sound from now (t = 0 of the take).

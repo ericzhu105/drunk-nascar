@@ -1,12 +1,20 @@
 # Title cards, frame by frame, in the game's own type (Avenir Next Condensed Heavy Italic,
 # white DRUNK with its double-vision ghost, amber NASCAR, red end title).
-# python3 -I cards.py OUTDIR  -> OUTDIR/end/00001.jpg..., OUTDIR/logo/00001.jpg...
-import os, sys, math
+# python3 -I cards.py OUTDIR [END_FRAMES LOGO_FRAMES] [--h 1080] [--fps 60]
+#   -> OUTDIR/end/00001.jpg..., OUTDIR/logo/00001.jpg... (END_FRAMES 0 skips the end card)
+import os, sys, math, argparse
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-OUT = sys.argv[1]
-W, H = 1920, 816
-FPS = 30
+ap = argparse.ArgumentParser()
+ap.add_argument('out')
+ap.add_argument('end', type=int, nargs='?', default=93)
+ap.add_argument('logo', type=int, nargs='?', default=150)
+ap.add_argument('--h', type=int, default=816)
+ap.add_argument('--fps', type=int, default=30)
+A = ap.parse_args()
+OUT = A.out
+W, H = 1920, A.h
+FPS = A.fps
 AVN = '/System/Library/Fonts/Avenir Next Condensed.ttc'
 HEAVY_IT, DEMI, BOLD = 9, 2, 0
 AMBER, RED, WHITE = (255, 182, 39), (255, 68, 56), (255, 255, 255)
@@ -115,6 +123,7 @@ def card_logo(n):
         im.save(os.path.join(OUT, 'logo', f'{i + 1:05d}.jpg'), quality=95)
 
 
-card_end(int(sys.argv[2]) if len(sys.argv) > 2 else 93)
-card_logo(int(sys.argv[3]) if len(sys.argv) > 3 else 150)
+if A.end:
+    card_end(A.end)
+card_logo(A.logo)
 print('cards ok')

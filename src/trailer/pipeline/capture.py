@@ -15,6 +15,9 @@ ap.add_argument('--opts', default='{}')
 ap.add_argument('--out', default=None)
 ap.add_argument('--q', type=int, default=94)
 ap.add_argument('--url', default='http://localhost:5180/play/')
+ap.add_argument('--fps', type=int, default=60)
+ap.add_argument('--from', dest='first', type=int, default=1, help='no screenshots before this frame')
+ap.add_argument('--size', default='1440x810', help='CSS viewport; x4/3 device pixels (1920x1080)')
 a = ap.parse_args()
 
 ROOT = os.environ.get('TRAILER_ROOT', os.path.expanduser('~/.cache/drunk-nascar-trailer'))
@@ -27,7 +30,8 @@ for f in os.listdir(out):
 c = CDP()
 c.send('Runtime.enable')
 c.send('Page.enable')
-c.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 612, 'deviceScaleFactor': 4 / 3, 'mobile': False})
+vw, vh = (int(v) for v in a.size.split('x'))
+c.send('Emulation.setDeviceMetricsOverride', {'width': vw, 'height': vh, 'deviceScaleFactor': 4 / 3, 'mobile': False})
 c.send('Emulation.setFocusEmulationEnabled', {'enabled': True})
 src = open(os.path.join(HERE, 'vt.js')).read()
 c.send('Page.addScriptToEvaluateOnNewDocument', {'source': src})
@@ -50,6 +54,7 @@ print('ready', round(time.time() - t0, 1), 's', flush=True)
 c.eval(f'__vt.start({a.seed})')
 time.sleep(0.2)  # the last real animation frame runs; after this only virtual ones
 c.eval("import('/src/trailer/director.js').then(() => 'ok')")
+print('rate', c.eval(f'__tl.rate({a.fps})'))
 print(c.eval(f"__tl.run({json.dumps(a.take)}, {a.opts})"), flush=True)
 print('canvas', c.eval('[__renderer.domElement.width, __renderer.domElement.height, devicePixelRatio]'))
 
@@ -60,7 +65,7 @@ while n < a.max:
     s = c.eval('__tl.frame()')
     n += 1
     st.write(json.dumps(s) + '\n')
-    if n % a.every == 0:
+    if n % a.every == 0 and n >= a.first:
         c.shot(os.path.join(out, f'{n:05d}.jpg'), 'jpeg', a.q)
     if n % 60 == 0:
         print(n, s, round((time.time() - t1) / n, 3), 's/frame', flush=True)

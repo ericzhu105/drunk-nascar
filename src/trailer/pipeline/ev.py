@@ -12,7 +12,7 @@ c = CDP()
 c.send('Runtime.enable')
 if load:
     c.send('Page.enable')
-    c.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 612, 'deviceScaleFactor': 4 / 3, 'mobile': False})
+    c.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 810, 'deviceScaleFactor': 4 / 3, 'mobile': False})
     c.send('Page.addScriptToEvaluateOnNewDocument', {'source': open(os.path.join(HERE, 'vt.js')).read()})
     c.send('Page.navigate', {'url': 'http://localhost:5180/play/'})
     for i in range(240):

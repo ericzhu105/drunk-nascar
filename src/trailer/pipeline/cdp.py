@@ -1,8 +1,8 @@
 # Minimal Chrome DevTools Protocol client (websocket-client), for the trailer capture.
-import json, time, base64, urllib.request
+import os, json, time, base64, urllib.request
 import websocket
 
-PORT = 9340
+PORT = int(os.environ.get("CDP_PORT", 9340))
 
 
 def targets():
