@@ -1,9 +1,9 @@
 // The opening scene of the school run, before you drive off. The front door opens,
-// Mia and Leo run out to the car with their backpacks and climb into the back, you
-// follow with the bottle, walk round the front and get in, take a swig, and the
-// kids ask what you're drinking. Captions tell the story on the way out. About 14
-// seconds (the timeline below runs 1.5x outside, 1.15x in the car); a click, Enter or
-// Space skips it.
+// Mia and Leo run out to the car with their backpacks, cheering (it's their first
+// day of preschool), and climb into the back, you follow with the bottle, walk round
+// the front and get in, take a swig, and the kids ask what you're drinking. Captions
+// tell the story on the way out. About 14 seconds (the timeline below runs 1.5x
+// outside, 1.15x in the car); a click, Enter or Space skips it.
 // The car is parked and still, so everything happens in its frame: +x is its left
 // (the street side), +z forward, and the house is off its right side (-x).
 import * as THREE from 'three';
@@ -35,6 +35,12 @@ const CAPS = [
   [0.15, 3.75, "Dad's having a bad day."],
   [3.85, 7.45, "He's been drinking since breakfast."],
   [7.55, 12.2, "And he's driving Mia and Leo to preschool anyway."],
+];
+// What they shout on the way out, under the captions (timeline seconds). Eric,
+// 2026-12-04: "make the kids say first day of school lines".
+const CHEERS = [
+  [1.0, 'Mia', 'First day of preschool! Come on, Daddy!'],
+  [4.4, 'Leo', "I'm a big kid now!"],
 ];
 
 class Path {
@@ -130,6 +136,7 @@ export class Intro {
     this.cam = game.rig.camera;
     this.fov0 = this.cam.fov;
     this.lines = 0;
+    this.cheers = 0;
     this.el = document.getElementById('intro');
     this.el.classList.remove('hidden');
     this.capEl = document.getElementById('intro-cap');
@@ -195,6 +202,11 @@ export class Intro {
     this.t += dt * (this.t < T.cutC ? RATE_OUT : RATE_IN);
     const t = this.t, C = this.C, K = this.K;
     this.caption(t);
+    while (this.cheers < CHEERS.length && t >= CHEERS[this.cheers][0]) {
+      const [, who, text] = CHEERS[this.cheers++];
+      g.hud.kidLine(who, text, color(who));
+      K.speak(who, 1.7);
+    }
     this.home.open(1.3 * span(t, T.houseDoor) * (1 - span(t, T.houseShut)));
 
     // Mia: out of the door, across the pavement, opens the back door, climbs in and

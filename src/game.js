@@ -362,7 +362,7 @@ export class Game {
     this.talk.cool = 3;
     this.hud.show(true);
     this.hud.message('SCHOOL RUN', `Get Mia and Leo to Maple Street Preschool and stop in the yellow drop-off lane. A shot of vodka every ${SWIG_GAP} seconds at first, then a little further apart.`, 4.5, 'amber');
-    setTimeout(() => this.mode === 'sim' && this.talk.say('start'), 4800);
+    this.startLine = 4.8; // their first line of the drive (see updateKids)
   }
 
   updateSim(dt) {
@@ -431,6 +431,9 @@ export class Game {
   // Their lines and faces: worried once you're over the limit, scared past 0.20.
   updateKids(dt, dist) {
     const p = this.player, b = this.drunk.bac;
+    // Their first line of the drive, about their first day, waits for a gap: at a set
+    // time it was always lost under the dozing cop's joke.
+    if (this.startLine != null && (this.startLine -= dt) <= 0 && this.talk.say('start')) this.startLine = null;
     if (p.speed > 22) this.fastT += dt;
     else this.fastT = Math.max(0, this.fastT - dt * 2);
     if (this.fastT > 1.5 && this.talk.say('fast')) this.fastT = -8;

@@ -1,23 +1,24 @@
 // What Mia and Leo say on the way to school, as subtitles. The game calls say(event)
 // when something happens; they only talk when they aren't already, and fill the
-// quiet with ordinary school-morning chatter. Each line also sets how scared their
-// faces look in the mirror: 0 fine, 1 worried, 2 scared.
+// quiet with chatter about their first day of preschool (Eric, 2026-12-04: "make the
+// kids say first day of school lines"). Each line also sets how scared their faces
+// look in the mirror: 0 fine, 1 worried, 2 scared.
 import { KIDS } from './kids.js';
 
 const LINES = {
-  start: [['Mia', 'I have a spelling test today.'], ['Leo', 'Can we have the radio on?'], ['Mia', "Leo, put your seatbelt on."]],
-  swig: [['Mia', 'What are you drinking?'], ['Leo', 'Is that juice?'], ['Mia', 'It smells funny in here.'], ['Mia', 'You said you would stop doing that.'], ['Leo', 'Can I have some?'], ['Mia', "You're not supposed to drink and drive."]],
-  drunk: [['Mia', 'Why is the car wobbling?'], ['Leo', 'I feel sick.'], ['Mia', "You're scaring me."], ['Leo', 'Your eyes look weird.'], ['Mia', 'Can we just walk?'], ['Leo', 'Why are you driving funny?']],
+  start: [['Mia', "I can't wait to meet my teacher!"], ['Leo', 'I have new shoes for my first day!'], ['Mia', 'Do you think our class has a hamster?']],
+  swig: [['Mia', 'What are you drinking?'], ['Leo', 'Is that juice?'], ['Mia', 'It smells funny in here.'], ['Mia', 'You said you would stop doing that.'], ['Leo', 'Can I have some?'], ['Mia', "You're not supposed to drink and drive."], ['Mia', "Not today, Daddy. It's our first day!"]],
+  drunk: [['Mia', 'Why is the car wobbling?'], ['Leo', 'I feel sick.'], ['Mia', "You're scaring me."], ['Leo', 'Your eyes look weird.'], ['Mia', 'Can we just walk?'], ['Leo', 'Why are you driving funny?'], ['Mia', "I don't want to be late on our first day."], ['Leo', 'I just want to go to school.']],
   fast: [['Leo', 'Too fast! Too fast!'], ['Mia', 'Slow down, please!'], ['Mia', "We're not even late!"]],
   hit: [['Leo', 'Ow! My head!'], ['Mia', 'What was that?!'], ['Mia', 'My arm hit the door.'], ['Leo', 'I want to go home.']],
   tree: [['Mia', 'That was a TREE!'], ['Leo', 'You hit a tree!']],
-  police: [['Leo', 'Are those police?'], ['Mia', 'Just stop the car. Please.'], ['Leo', 'Are we in trouble?']],
-  near: [['Mia', "There's my school!"], ['Leo', 'I can see the bus!']],
+  police: [['Leo', 'Are those police?'], ['Mia', 'Just stop the car. Please.'], ['Leo', 'Are we in trouble?'], ['Mia', 'Are we going to miss our first day?']],
+  near: [['Mia', "There's our new school!"], ['Leo', "It's so big! I can see the bus!"]],
   out: [['Mia', 'Where are you going?'], ['Leo', "Don't leave us in here!"], ['Mia', 'Please just stay in the car!']],
   shots: [['Mia', 'Get back in the car!'], ['Leo', 'Make it stop!'], ['Mia', 'Leo, get down!'], ['Leo', "Please don't!"]],
   // A question and its answer (pair): the cop parked across from the house.
   dumb: [['Leo', 'Is that policeman asleep?'], ['Mia', "I think he's eating a donut."]],
-  idle: [['Leo', 'Are we late?'], ['Mia', 'Today is show-and-tell.'], ['Leo', 'I forgot my lunch.'], ['Mia', 'Can you sign my permission slip?'], ['Leo', 'Mia keeps touching me.'], ['Mia', 'Are you okay?'], ['Leo', 'Who is picking us up later?']],
+  idle: [['Leo', 'Will my teacher be nice?'], ['Mia', "I'm going to make a new friend today."], ['Leo', 'What if nobody plays with me?'], ['Mia', 'Do we get cubbies with our names on?'], ['Leo', 'Is there nap time at preschool?'], ['Mia', 'Leo, we can sit together at snack time.'], ['Leo', "I'm a little scared of school."], ['Mia', 'Are you okay?'], ['Leo', 'Will you pick us up after school?']],
 };
 const MOOD = { start: 0, idle: 0, near: 0, swig: 1, drunk: 1, fast: 1, hit: 2, tree: 2, police: 2, out: 2, shots: 2, dumb: 0 };
 const COLOR = Object.fromEntries(KIDS.map((k) => [k.name, k.tie || '#7fe0a0']));
