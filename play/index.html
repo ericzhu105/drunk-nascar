@@ -370,6 +370,16 @@
     .aware b { color: var(--amber); font-weight: 800; }
     .aware a { color: inherit; text-underline-offset: 3px; }
     #end .card.wide .aware { margin: -6px 0 16px; }
+    /* The first-day-of-school photo (firstDay.js): an instant photo on the card, developing
+       as the flash fades. */
+    #end-photo { float: left; width: 214px; margin: 6px 28px 14px 0; padding: 10px 10px 0; border-radius: 3px; background: #f6f3ea; color: #24272c; box-shadow: 0 16px 36px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.35); transform: rotate(-3.5deg); animation: photoIn 0.75s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+    #end-photo img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; background: #fff; animation: develop 2.4s ease-out 0.15s both; }
+    #end-photo figcaption { padding: 9px 2px 11px; font: 400 21px/1.1 "Chalkboard SE", "Chalkboard", "Comic Sans MS", "Marker Felt", "Segoe Print", cursive; text-align: center; }
+    #end-photo figcaption small { display: block; margin-top: 3px; font-size: 15px; opacity: 0.7; }
+    @keyframes photoIn { from { opacity: 0; transform: translateY(-36px) rotate(7deg) scale(1.1); } to { opacity: 1; transform: rotate(-3.5deg); } }
+    @keyframes develop { 0% { filter: brightness(3) saturate(0) blur(3px); } 45% { filter: brightness(1.5) saturate(0.45) blur(0.8px); } 100% { filter: none; } }
+    #end.snap::after { content: ''; position: fixed; inset: 0; background: #fff; pointer-events: none; animation: snapFlash 0.9s ease-out forwards; }
+    @keyframes snapFlash { from { opacity: 0.95; } to { opacity: 0; } }
 
     /* ---------- touch: phones and tablets (touch.js puts body.touch on) ---------- */
     #touch, #rotate { display: none; }
@@ -472,6 +482,9 @@
 
     /* ---------- short screens (a phone on its side) ---------- */
     @media (max-height: 560px) {
+      #end-photo { width: 124px; margin: 2px 16px 8px 0; padding: 6px 6px 0; }
+      #end-photo figcaption { padding: 5px 0 7px; font-size: 13px; }
+      #end-photo figcaption small { font-size: 10px; }
       /* Cards taller than the screen start at the top, so all of them scrolls. */
       .screen { place-items: start center; }
       .screen > .card { margin: 10px 0; }
@@ -695,6 +708,7 @@
   <div id="end" class="screen hidden">
     <div class="card panel">
       <div>
+        <figure id="end-photo" class="hidden"><img id="end-photo-img" alt="Mia and Leo outside Maple Street Preschool with their backpacks on, holding chalkboards that say My first day of preschool" /><figcaption>First day of preschool!<small>Mia &amp; Leo</small></figcaption></figure>
         <h1 id="end-title"></h1>
         <p id="end-sub"></p>
         <div class="result" id="end-stats"></div>

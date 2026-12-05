@@ -653,7 +653,7 @@ export function buildPerson(s) {
       pose(this, o);
       // A real body (realPeople.js) copies the pose; hands close on whatever they hold.
       if (this.real) {
-        const hold = Math.max(o.drive || 0, 0.8 * (o.grip || 0));
+        const hold = Math.max(o.drive || 0, 0.8 * (o.grip || 0), 0.75 * (o.hold || 0));
         const turn = 2.6 * Math.max(o.sit || 0, 0.85 * (o.drive || 0));
         this.real.twist[0] = turn * (1 - (o.reachL || 0));
         this.real.twist[1] = -turn * (1 - (o.reachR || 0));
@@ -671,7 +671,8 @@ export function buildPerson(s) {
 
 // o: walk (0..1), ph (gait phase), run (0..1), sit (0..1; knee: how far the knees bend), drive (0..1, seated with
 // hands on the wheel), lean (spine forward), reachR (right arm out to a handle),
-// reachL, headYaw, headPitch, kick (legs swinging on a seat), grip (0..1, scared, holding on).
+// reachL, headYaw, headPitch, kick (legs swinging on a seat), grip (0..1, scared, holding on),
+// hold (0..1, both hands holding a sign up in front).
 export function pose(P, o) {
   const J = P.j, d = P.d;
   const walk = o.walk || 0, ph = o.ph || 0, run = o.run || 0, sit = o.sit || 0, drive = o.drive || 0, grip = o.grip || 0;
@@ -699,6 +700,17 @@ export function pose(P, o) {
   const elb = -(0.22 + 0.95 * run) * walk - 0.12 - 0.3 * sit - 0.45 * drive - 0.6 * grip;
   J.elL.rotation.x = elb + 0.6 * (o.reachL || 0) * (1 - sit);
   J.elR.rotation.x = elb + 0.6 * (o.reachR || 0) * (1 - sit);
+  // Holding something up in front with both hands (the first-day chalkboard): upper
+  // arms forward and in, forearms up.
+  const hold = o.hold || 0;
+  if (hold) {
+    J.shL.rotation.x -= 0.42 * hold;
+    J.shR.rotation.x -= 0.42 * hold;
+    J.shL.rotation.z -= (puff + 0.06) * hold;
+    J.shR.rotation.z += (puff + 0.06) * hold;
+    J.elL.rotation.x -= 1.05 * hold;
+    J.elR.rotation.x -= 1.05 * hold;
+  }
   // Head: keep looking where they're going as the body leans and bobs.
   const yaw = o.headYaw || 0;
   J.neck.rotation.set(-lean * 0.4, yaw * 0.35, 0);

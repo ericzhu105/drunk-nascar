@@ -19,6 +19,7 @@ import { City, SPEED_LIMIT } from './city.js';
 import { Intro } from './intro.js';
 import { CrashFx, dent } from './crashFx.js';
 import { Shootout } from './shootout.js';
+import { FirstDay } from './firstDay.js';
 
 const STEP = 1 / 240;
 const TMP = { up: new THREE.Vector3(0, 1, 0), n: new THREE.Vector3(), q1: new THREE.Quaternion(), q2: new THREE.Quaternion(), v: new THREE.Vector3() };
@@ -117,6 +118,8 @@ export class Game {
     if (this.cine) this.endCine();
     this.stopSwig();
     if (this.shoot) this.shoot.reset();
+    if (this.firstDay) this.firstDay.dispose();
+    this.firstDay = null;
     for (const c of this.cars) {
       if (keepPlayer && c === this.player) continue;
       this.scene.remove(c.mesh.root);
@@ -423,6 +426,21 @@ export class Game {
     const n = this.traceN + 1;
     this.addSample(p.x, p.z, stepMid(n - 1, n, this.simT));
     this.runDur = this.simT;
+    // The first-day-of-school photo, then the end card (firstDay.js). Not with you out
+    // of the car.
+    if (this.shoot.active || !p.mesh.kids) return this.end('school');
+    this.stopSwig();
+    this.mode = 'photo';
+    this.hud.show(false);
+    this.hud.fact('');
+    this.hud.kidLine('', '', '');
+    this.firstDay = new FirstDay(this);
+  }
+
+  // The shutter went: the photo is on the end card.
+  photoTaken(url) {
+    this.photo = url;
+    this.audio.shutter();
     this.end('school');
   }
 
@@ -749,7 +767,7 @@ export class Game {
   update(dt) {
     const inp = this.input;
     inp.update(dt);
-    if (inp.hit('Escape') && this.mode !== 'menu' && this.mode !== 'ended') this.togglePause();
+    if (inp.hit('Escape') && this.mode !== 'menu' && this.mode !== 'ended' && this.mode !== 'photo') this.togglePause();
     if (inp.hit('KeyM')) {
       this.audio.setMuted(!this.audio.muted);
       this.ui.setMuted(this.audio.muted);
@@ -818,7 +836,7 @@ export class Game {
       } else if (this.blackout) {
         // Passed out: foot off, hands slack, the car rolls on.
         pi.throttle = 0; pi.brake = 0; pi.handbrake = 0; pi.steer = pi.steer * 0.98 + 0.002;
-      } else if (this.mode === 'wrecking' || this.mode === 'ended' || this.mode === 'choice') {
+      } else if (this.mode === 'wrecking' || this.mode === 'ended' || this.mode === 'choice' || this.mode === 'photo') {
         pi.throttle = 0; pi.brake = 0; pi.steer = 0; pi.handbrake = 1;
       }
     }
@@ -854,14 +872,15 @@ export class Game {
 
     // The street: far-off traffic and, by day, birds while you're out in the city,
     // dull through the glass from the driver's seat.
-    const street = this.city.active && (this.mode === 'intro' || this.mode === 'sim' || this.mode === 'drive' || this.mode === 'wrecking');
+    const street = this.city.active && (this.mode === 'intro' || this.mode === 'sim' || this.mode === 'drive' || this.mode === 'wrecking' || this.mode === 'photo');
     this.audio.ambience(dt, street ? 1 : 0, this.world.time === 'morning');
-    this.audio.setInside(this.mode === 'intro' ? (this.intro && this.intro.inside ? 1 : 0) : this.player && !this.shoot.active && this.rig.mode === 'cockpit' ? 1 : 0);
+    this.audio.setInside(this.mode === 'intro' ? (this.intro && this.intro.inside ? 1 : 0) : this.mode !== 'photo' && this.player && !this.shoot.active && this.rig.mode === 'cockpit' ? 1 : 0);
 
     this.shoot.update(sdt);
     this.syncMeshes(sdt);
     this.fx.update(sdt, this.cars, this.player || this.cars[0]);
     if (this.mode === 'intro' && this.intro) this.intro.update(dt);
+    else if (this.mode === 'photo' && this.firstDay) this.firstDay.update(dt);
     else this.updateView(dt, proc);
     inp.endFrame();
   }
@@ -1062,6 +1081,8 @@ export class Game {
     } else if (kind === 'school') {
       d = { tone: 'warn', title: 'Kids dropped off.', sub: `Mia and Leo made it to Maple Street Preschool after ${onRoad} on the road, ${swigs} shots of vodka and a peak BAC of ${peak.toFixed(3)} (+${RUN.DROP_BONUS} points for the drop-off). This time. Your reactions were about ${delay}s slower than sober, and you'll be picking them up at three.`, stats: simStats() };
       d.run = { trace: this.trace.slice(), dur: this.runDur, score: pts };
+      d.photo = this.photo;
+      this.photo = null;
     } else if (kind === 'ride') {
       d = { tone: 'good', title: 'Smart call.', sub: `You took a ride home at BAC ${b.toFixed(3)}. Your car can wait until morning.`, stats: [['Shots', this.drunk.shots], ['Peak BAC', peak.toFixed(3)], ['Ride', '~$30'], ['People hurt', '0']] };
     } else if (kind === 'home') {
@@ -1151,6 +1172,9 @@ export class Game {
   beforeRender(renderer) {
     const k = this.player && this.player.mesh.kids;
     if (k && k.mirror) k.mirror.render(renderer, this.scene);
+  }
+  afterRender(renderer) {
+    if (this.mode === 'photo' && this.firstDay) this.firstDay.afterRender(renderer);
   }
 
   updateView(dt, proc) {
