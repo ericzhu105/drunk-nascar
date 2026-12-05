@@ -54,9 +54,9 @@ const SWIG_GAP = RUN.SWIG_GAP, SWIG_BAC = RUN.SWIG_BAC, SIP_CINE = 5;
 const PLAYER_HITS = 0.5, WRECK_HARD = 27, WRECK_SOFT = 33, HEAL = 0.5, HEAL_WAIT = 4;
 
 // End-screen facts (checked against NHTSA and CDC in December 2026; the kids'
-// in-game ones are in kidTalk.js).
+// in-game ones are in kidTalk.js). A school run draws from both lists. The "1 in 4
+// children killed" one was too sad (Eric, 2026-12-04).
 const KID_FACTS = [
-  '1 in 4 children killed in US traffic crashes in 2023 died in a drunk-driving crash (NHTSA).',
   'Most US states add a child-endangerment charge, or a longer sentence, for a DUI with a child in the car.',
   'Of children killed riding with a drunk driver, half were not buckled up (CDC).',
 ];
@@ -1025,7 +1025,7 @@ export class Game {
     const delay = (2.0 * peak).toFixed(2);
     let d;
     const sim = this.driveFrom === 'sim';
-    const facts = sim ? KID_FACTS : FACTS;
+    const facts = sim ? [...KID_FACTS, ...FACTS] : FACTS;
     const fact = facts[Math.floor(Math.random() * facts.length)];
     const onRoad = mmss(sim ? this.simT : this.driveT || 0);
     if (sim && kind === 'school') this.score += RUN.DROP_BONUS;

@@ -22,12 +22,13 @@ const LINES = {
 const MOOD = { start: 0, idle: 0, near: 0, swig: 1, drunk: 1, fast: 1, hit: 2, tree: 2, police: 2, out: 2, shots: 2, dumb: 0 };
 const COLOR = Object.fromEntries(KIDS.map((k) => [k.name, k.tie || '#7fe0a0']));
 
-// "Dad, stop!": now and then (a minute apart, three times a run at most, so it doesn't
-// nag) one of them begs him to stop, and a moment later the other says something true
-// about drunk driving, which shows on screen with its source (Hud.fact). LEVELS come
-// as the BAC meter passes that level; the rest go in order, carrying on from one run
-// to the next. Figures are from NHTSA's drunk-driving page (2024 data), its 2023 crash
-// summary (DOT HS 813 762) and CDC's child passenger page, checked December 2026.
+// "Dad, stop!": now and then (the first about 10 s in, then 45 s apart, three times a run
+// at most, so it doesn't nag; Eric, 2026-12-04: "make the fact appear faster") one of
+// them begs him to stop, and a moment later the other says something true about drunk
+// driving, which shows on screen with its source (Hud.fact). LEVELS come as the BAC
+// meter passes that level; the rest go in order, carrying on from one run to the next.
+// Figures are from NHTSA's drunk-driving page (2024 data) and CDC's child passenger
+// page, checked December 2026. (The "1 in 4 children killed" one was too sad: Eric.)
 // {other} is the kid who just begged.
 const PLEAS = [
   "Dad, stop! Drunk driving isn't safe!",
@@ -42,7 +43,6 @@ const LEVELS = [
 ];
 const FACTS = [
   { say: 'My teacher said drunk driving kills somebody every 44 minutes!', fact: 'About 32 people die in drunk-driving crashes in the US every day: one every 44 minutes.', src: 'NHTSA, 2024' },
-  { say: 'One in four kids who die in car crashes, there was a drunk driver.', fact: '1 in 4 children killed in US traffic crashes in 2023 died in a drunk-driving crash (253 of 1,019).', src: 'NHTSA' },
   { say: 'Even a little drink makes it hard to steer. My teacher said.', fact: 'Even at 0.05 BAC, under the legal limit, drivers lose coordination, have trouble steering and react slower to emergencies.', src: 'NHTSA' },
   { say: '{other}, keep your seatbelt on!', fact: 'Of children killed riding with a drunk driver, half were not buckled up. With drivers who had not been drinking: 36%.', src: 'CDC' },
   { say: 'People die even when the driver only had a little bit!', fact: 'In 2024, 2,028 people died in crashes where a driver had a BAC of 0.01 to 0.07, under the legal limit.', src: 'NHTSA' },
@@ -54,7 +54,7 @@ const FACTS = [
 ];
 // Seconds between one "Dad, stop" and the next (a new BAC level can come sooner),
 // from the plea to the fact, and how many a run.
-const FACT_GAP = 60, LEVEL_GAP = 40, FACT_DELAY = 2.6, MAX_FACTS = 3;
+const FACT_GAP = 45, LEVEL_GAP = 30, FACT_DELAY = 1.8, MAX_FACTS = 3;
 
 export class KidTalk {
   constructor(hud) {
@@ -70,7 +70,7 @@ export class KidTalk {
     this.mood = 0;
     this.moodT = 0;
     this.once = new Set();
-    this.factT = FACT_GAP - 30; // the first "Dad, stop" about half a minute in
+    this.factT = FACT_GAP - 8; // the first "Dad, stop" comes with the shot about 10 s in
     this.facts = 0; // said this run
     this.levels = new Set(); // BAC levels they've told him about this run
     this.then = null; // the fact half of a "Dad, stop", waiting to be said
