@@ -67,14 +67,16 @@ export function locate(x, z, yaw, out = {}) {
 
 // Signals: each intersection alternates east-west and north-south green, with
 // yellow and a short all-red, offset per intersection so the city isn't in sync.
-export const CYCLE = 34;
+// 27 s round: 10 s green, 3 s yellow, then 14 s red (0.5 s of it red both ways). Was
+// 34 s with 18 s red, which left a third of the traffic standing at lights.
+export const CYCLE = 27;
 const OFF = [];
 for (let k = 0; k < NN * NN; k++) OFF.push(((k * 7919) % 97) / 97 * CYCLE);
 export const GREEN = 0, YELLOW = 1, RED = 2;
 export function signal(i, j, h, t) {
   const ph = (((t + OFF[i * NN + j]) % CYCLE) + CYCLE) % CYCLE;
-  const p = (h & 1) === 0 ? ph : (ph + 17) % CYCLE;
-  return p < 13 ? GREEN : p < 16 ? YELLOW : RED;
+  const p = (h & 1) === 0 ? ph : (ph + CYCLE / 2) % CYCLE;
+  return p < 10 ? GREEN : p < 13 ? YELLOW : RED;
 }
 
 // Approaches that have a signal: the road behind exists (plus the stadium access road).

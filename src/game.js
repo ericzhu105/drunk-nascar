@@ -329,7 +329,7 @@ export class Game {
     this.drunk.reset(RUN.START_BAC);
     this.drunk.shots = 2;
     this.impair.reset();
-    this.city.start({ traffic: 24, cops: 2 });
+    this.city.start({ traffic: 24, cops: 3 });
     this.dumbCop = this.city.spawnDumb(DUMB_COP.x, DUMB_COP.z, DUMB_COP.yaw);
     this.mode = 'intro';
     this.driveFrom = 'sim';
@@ -390,8 +390,8 @@ export class Game {
       this.nextDrink += this.drinkGap;
     }
     if (this.drunk.bac >= 0.3) this.passOut();
-    // More patrols the longer you stay out.
-    this.city.nCops = Math.min(5, 2 + Math.floor(this.simT / 60));
+    // More patrols the longer you stay out: 3 to start, one more every 45 s, up to 6.
+    this.city.nCops = Math.min(6, 3 + Math.floor(this.simT / 45));
     // Trace and points: a sample every RUN.SAMPLE seconds, scored as the server will.
     while (this.simT >= this.nextSample) {
       this.addSample(p.x, p.z, (this.traceN - 0.5) * RUN.SAMPLE);
