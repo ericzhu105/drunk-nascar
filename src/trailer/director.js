@@ -30,6 +30,7 @@ css.textContent = `
   #intro-skip, #cine-skip, #fps, #cam-label { display: none !important; }
   body.tl-nolb #intro .lb, body.tl-nokeys #keys, body.tl-noact #act { display: none !important; }
   body.tl-nohud #hud { display: none !important; }
+  body.tl-nocar #car-panel { visibility: hidden !important; } /* keeps its space: nothing else moves */
   body.tl-notalk #talk { display: none !important; }
   body.tl-nocine #cine { display: none !important; }
   body.tl-nofact #fact-card { display: none !important; }

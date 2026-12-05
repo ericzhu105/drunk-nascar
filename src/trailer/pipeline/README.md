@@ -14,7 +14,44 @@ Output goes to `$TRAILER_ROOT` (default `~/.cache/drunk-nascar-trailer`), outsid
 Run the Python with `python3 -I`. Don't edit anything under `src/` while a capture runs:
 Vite reloads the page and the capture dies.
 
-## v6 (current): v5 with a cold open in the car
+## v7 (current): no car-health card, a smoother flashback, a shorter middle
+
+`cut_v7.py`, made with `edit7.py OUT.mp4` (30 s, the drop at 12.0 s):
+
+- No CAR HEALTH card and no controls line in the first-person shots.
+  - New takes are filmed without them: add `"nocar": true, "nokeys": true` to `--opts`.
+    `director.js` hides both but keeps their space, so nothing else on the HUD moves.
+    `run_fp2` and `arrive_fp2` are `run_fp` and `arrive_fp` filmed that way.
+  - `run_fp` can't be filmed again past frame 1237. From there the game stops being
+    deterministic: three captures part at frames 1238-1240, and the second run has no head-on.
+    So shots up to 1237 take their picture from `run_fp2` (`'pic'`). The later ones (SHOT #3
+    into the head-on, SHOT #4, the cold open) have both painted out (`'hud': 1`, `hudfix.py`).
+  - How `hudfix.py` paints out the card. The card is a frosted panel: about 36% of the blurred
+    scene behind it shows through its tint. `fitcard.py` fits that per pixel where the two runs
+    match and writes `$TRAILER_ROOT/v7/cardfit.npz` and `keysmask.npy`. Inverting the fit gives
+    back the blurred scene under the card. The card's text is filled in from around it, and the
+    edge is blended into the real scene.
+  - It also handles two things that cross the card, both from the game's CSS:
+    - the BAC panel's gold ring on each swig;
+    - the crash, where the card shakes and flashes red under the white flash. In those frames
+      the card is found by matching its text, and its tint is matched to the scene around it.
+  - The controls line is thin text over the road, so it's inpainted.
+  - What's left is a softer patch where the card was. It's hard to see at full speed.
+- The flashback dips to white.
+  - The rewind now takes three beats. It eases from 1x up to 3.5x, the colour drains, and it
+    hazes over into white.
+  - The morning fades up out of the white, and its colour comes back over a second.
+  - In the sound, the rewind closes down and fades into the white. Air swells into the white
+    and the pad swells in under it. The beat comes up muffled over two beats, and there's no
+    boom.
+- The middle is shorter.
+  - The backstory opens on "He's been drinking since breakfast." ("Dad's having a bad day." is
+    gone) and runs 19 beats instead of 25.
+  - SHOT #2 is gone. The score loses its bar, and every later cut moves up four beats.
+
+Checks are the same as v6's, but with the grid at `12.0,140`.
+
+## v6: v5 with a cold open in the car
 
 The trailer opens with three seconds in the car at the worst of the drive, before the backstory
 (`cut_v6.py`, 33.5 s):

@@ -98,6 +98,7 @@ export const TAKES = {
       this.go = null;
       T.flag('tl-nolb', false);
       T.flag('tl-nokeys', !!o.nokeys);
+      T.flag('tl-nocar', !!o.nocar);
       T.flag('tl-noact', false);
       T.hud(true);
       g.startSim();
@@ -359,6 +360,7 @@ function gameView(T, cams, o = {}) {
   T.hud(true);
   T.flag('tl-noact', false);
   T.flag('tl-nokeys', !!o.nokeys);
+  T.flag('tl-nocar', !!o.nocar);
   g.hud.message('', '', 0);
   g.rig.set(cams === 'fp' ? 'cockpit' : 'chase', g.player);
 }
