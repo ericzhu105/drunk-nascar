@@ -1,4 +1,7 @@
 {
+  "redirects": [
+    { "source": "/", "destination": "/play/", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",
