@@ -17,9 +17,14 @@ import { Game } from './game.js';
 import { DrinkView } from './drinkView.js';
 import { tod } from './timeOfDay.js';
 import { cleanName } from './board.js';
+import { TouchControls, isTouchDevice } from './touch.js';
 
 const params = new URLSearchParams(location.search);
-const quality = localStorage.getItem('dn-quality') || (params.get('q') === 'low' ? 'low' : 'high');
+// Phones and tablets start on low graphics (no shadows or bloom, one pixel per CSS
+// pixel): they run hot and the screen is small. Graphics in the menu switches.
+const touchy = isTouchDevice();
+if (touchy) document.body.classList.add('touch');
+const quality = localStorage.getItem('dn-quality') || (params.get('q') === 'low' || params.get('q') === 'high' ? params.get('q') : touchy ? 'low' : 'high');
 const high = quality === 'high';
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -209,16 +214,22 @@ const input = new Input();
 input.attach(renderer.domElement);
 const rig = new CameraRig(camera);
 game = new Game({ scene, rig, hud, audio, input, world, drunkPass, afterPass, drinkPass, ui });
+const touch = new TouchControls(input, game);
 
-$('play-sim').onclick = () => game.startSim();
+// On a phone, starting a run also goes full screen and sideways where it can.
+const play = () => {
+  touch.fullscreen();
+  game.startSim();
+};
+$('play-sim').onclick = play;
 $('ch-ride').onclick = () => game.end('ride');
 $('ch-drive').onclick = () => game.startDrive({ from: 'stadium', bac: game.drunk.target });
-$('end-drive').onclick = () => game.startSim();
+$('end-drive').onclick = play;
 $('end-menu').onclick = toMenu;
 $('pause-resume').onclick = () => game.togglePause();
 $('pause-restart').onclick = () => {
   game.togglePause();
-  game.startSim();
+  play();
 };
 $('pause-menu').onclick = () => {
   game.togglePause();
