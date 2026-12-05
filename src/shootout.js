@@ -87,6 +87,11 @@ const CAR_TOP = [1.0, 1.45, 1.05];
 const DOOR = { x: 1.5, z: -0.75 }; // where you stand to get in (car frame: +x left)
 const STANDOFF = 18; // seconds of standoff before officers close in and take you down
 const MAX_COPS = 6;
+// Officers get smarter as the run goes on (city.js SMART_AT; Eric, 2026-12-04: "make the
+// officers smarter as time goes on"). At full smarts their spread is `aim` smaller, they
+// fire `up` sooner after popping up, stay down behind cover `cover` less, duck `duck`
+// less long when rounds come close, and come round after you `round` s sooner.
+const SMART_FOOT = { aim: 0.35, up: 0.4, cover: 0.35, duck: 0.3, round: 1.3 };
 
 const ORDERS = ['Police! Drop the gun!', 'Drop it! Drop the weapon now!', 'Put it on the ground! Do it now!', "Hands where I can see them!", "Don't do it! Put it down!", 'Get on the ground!'];
 const SHOUTS = { fired: ['Shots fired! Shots fired!', 'Taking fire!'], raised: ["Gun's coming up! Drop it!", "Gun! Don't do it!"], down: ['Officer down! Officer down!', 'Officer down, send backup!'], reload: ['Reloading!', 'Cover me, reloading!'], cuff: ['Stay down! Hands behind your back!', "Don't move!"] };
@@ -860,8 +865,8 @@ export class Shootout {
       this.markKill = H.who.hp <= 0;
       g.audio.hitmark?.(this.markKill);
     } else if (H.kind === 'car' && H.car.isCop) this.hitUnit(H, d);
-    // Rounds that go close make officers duck.
-    for (const o of this.cops) if (o.hp > 0 && o !== H.who && missBy(m, d, H.t, o.x, o.y + 1.2 - DUCK * o.crouch, o.z) < 1.6) o.supT = rand(1.2, 2.4);
+    // Rounds that go close make officers duck (smarter ones not for as long).
+    for (const o of this.cops) if (o.hp > 0 && o !== H.who && missBy(m, d, H.t, o.x, o.y + 1.2 - DUCK * o.crouch, o.z) < 1.6) o.supT = rand(1.2, 2.4) * (1 - SMART_FOOT.duck * this.smarts(o));
     if (!this.fired) {
       this.fired = true;
       this.makeThreat('fired');
@@ -975,13 +980,19 @@ export class Shootout {
     if (this.cops.some((k) => k.hp > 0)) this.say(this.line('down'));
   }
 
-  // An officer shoots at you (the dumb cop barely aims).
+  // How sharp this officer is, 0..1: the police's smarts on the run clock (city.js), and
+  // never for the dumb cop.
+  smarts(o) {
+    return o.dumb ? 0 : this.g.city.smarts || 0;
+  }
+
+  // An officer shoots at you (the dumb cop barely aims; smarter ones aim tighter).
   copFire(o) {
     const me = this.me, g = this.g;
     const m = o.gun.userData.muzzle.getWorldPosition(_o);
     const d = this.aimAt(m, me, o, _v2);
     const dd = dist(o, me);
-    const sig = 0.04 + dd * 0.0016 + (me.speed > 0.6 ? 0.03 : 0) + (me.speed > 3 ? 0.035 : 0) + (o.limp ? 0.02 : 0) + o.kick * 0.03;
+    const sig = (0.04 + dd * 0.0016 + (me.speed > 0.6 ? 0.03 : 0) + (me.speed > 3 ? 0.035 : 0) + (o.limp ? 0.02 : 0) + o.kick * 0.03) * (1 - SMART_FOOT.aim * this.smarts(o));
     this.spread(d, o.dumb ? sig * 2.2 + 0.03 : sig);
     const H = this.cast(m.x, m.y, m.z, d.x, d.y, d.z, 120, o, { cops: false });
     this.shot(o.gun, m, d, H, dd);
@@ -1611,7 +1622,7 @@ export class Shootout {
   // bob up for a burst and back down, duck when rounds come close, reload behind the
   // car; if you haven't, hold you at gunpoint, and after a while close in.
   fight(o, dt) {
-    const me = this.me, city = this.g.city;
+    const me = this.me, city = this.g.city, k = this.smarts(o);
     const dme = dist(o, me);
     o.losT = city.los(o, me) ? 0 : o.losT + dt;
     let speed = 0, run = false, aim = 1, crouch = 0;
@@ -1619,7 +1630,7 @@ export class Shootout {
       // Close in to cuff you.
       o.spot = dme > 1.4 ? { x: me.x + ((o.x - me.x) / dme) * 1.2, z: me.z + ((o.z - me.z) / dme) * 1.2 } : null;
       if (!this.surrendered && dme < 1.6 && this.phase === 'foot') this.surrender('tackled');
-    } else if (o.losT > 2.5) o.spot = { x: me.x, z: me.z }; // round the corner after you
+    } else if (o.losT > 2.5 - SMART_FOOT.round * k) o.spot = { x: me.x, z: me.z }; // round the corner after you
     else if ((o.moveT -= dt) <= 0) {
       o.moveT = rand(6, 11);
       if (this.threat && Math.random() < 0.45) this.pickSpot(o);
@@ -1651,7 +1662,7 @@ export class Shootout {
         o.mode = 'peek';
         o.modeT = rand(1.3, 2.3);
         o.burst = o.dumb ? (Math.random() < 0.5 ? 1 : 2) : Math.random() < 0.5 ? 2 : 3;
-        o.fireT = o.dumb ? rand(0.6, 1) : rand(0.3, 0.5); // up, find you, then fire
+        o.fireT = o.dumb ? rand(0.6, 1) : rand(0.3, 0.5) * (1 - SMART_FOOT.up * k); // up, find you, then fire
       }
       crouch = 1;
       aim = 0.5;
@@ -1670,7 +1681,7 @@ export class Shootout {
       }
       if (o.burst <= 0 || o.modeT <= 0) {
         o.mode = 'cover';
-        o.modeT = rand(0.9, 2.4) * (o.hp < 50 ? 1.6 : 1) * (o.dumb ? 1.6 : 1);
+        o.modeT = rand(0.9, 2.4) * (o.hp < 50 ? 1.6 : 1) * (o.dumb ? 1.6 : 1) * (1 - SMART_FOOT.cover * k);
       }
     }
     return { speed, run, aim, crouch };

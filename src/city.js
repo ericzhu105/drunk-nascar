@@ -28,6 +28,19 @@ const CHASE_D = 110; // they drive straight at you inside this, while they can s
 const RADIO_T = 8; // dispatch keeps them on you this long after they lose sight (was 5)
 const LOSE_T = 20, LOSE_D = 100; // out of sight this long and this far: you lost them (was 14 s, 80 m)
 const STILL_T = 3; // a car standing this long (not at a light, not queuing) is in the way
+// Smarter as the run goes on (Eric, 2026-12-04: "make the officers smarter as time goes
+// on"). game.js raises `smarts` a third at a time at SMART_AT seconds on the run clock.
+// At 1 they see SMART.see m further, notice SMART.notice times faster again, keep you on
+// the radio and need you out of sight SMART.radio and SMART.lose s longer, and lead you
+// by up to SMART.lead s more (they drive at where you're going). From 2/3 they go for
+// the PIT at any level, and backup comes from ahead of you. The dumb cop never gets
+// smarter. Officers on foot: shootout.js.
+export const SMART_AT = [40, 80, 120];
+const SMART = { see: 40, notice: 1, radio: 7, lose: 10, lead: 0.6 };
+// Once you've lost them, they know your car: a unit that sees you this close lights you
+// up even when you're driving fine, filling its suspicion at this rate (per second, more
+// as they get smarter).
+const KNOWN_D = 70, KNOWN_RATE = 0.5;
 
 export class City {
   // game: { cars, player, drunk, spawnCity(kind, color), removeCar(car), policeEvent(type, info) }
@@ -38,6 +51,7 @@ export class City {
     this.cops = [];
     this.heat = this.freshHeat();
     this.suspicion = 0;
+    this.smarts = 0; // 0..1, how sharp the police are (set by game.js)
   }
 
   freshHeat() {
@@ -57,6 +71,7 @@ export class City {
     this.burstWhy = '';
     this.why = '';
     this.suspicion = 0;
+    this.smarts = 0;
     for (let k = 0; k < traffic; k++) this.spawnCiv(true);
     for (let k = 0; k < cops; k++) this.spawnCop(false, 80, 200);
   }
@@ -71,8 +86,15 @@ export class City {
 
   // A free lane spot between minD and maxD from the player, out of view if asked.
   // `toward`: facing the player (police heading their way).
-  findSpot(minD, maxD, hidden, toward = false) {
+  // ahead: in front of you (where you're heading), so a unit comes at you, not after you.
+  findSpot(minD, maxD, hidden, toward = false, ahead = false) {
     const p = this.game.player;
+    let ax = 0, az = 0;
+    if (ahead && p) {
+      const v = Math.hypot(p.vx, p.vz);
+      ax = v > 3 ? p.vx / v : Math.sin(p.yaw);
+      az = v > 3 ? p.vz / v : Math.cos(p.yaw);
+    }
     for (let tries = 0; tries < 60; tries++) {
       const i = Math.floor(Math.random() * R.NN), j = Math.floor(Math.random() * R.NN), h = Math.floor(Math.random() * 4);
       const [fx, fz] = R.DIRS[h];
@@ -84,6 +106,7 @@ export class City {
         const dx = _p.x - p.x, dz = _p.z - p.z, d = Math.hypot(dx, dz);
         if (d < minD || d > maxD) continue;
         if (toward && (-dx * fx - dz * fz) / d < 0.3) continue;
+        if (ahead && (dx * ax + dz * az) / d < 0.5) continue;
         // Never pop in where the player can see it: behind them, or around a corner.
         if (hidden && d < 170 && (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / d > -0.2 && this.los(p, _p)) continue;
       }
@@ -112,8 +135,8 @@ export class City {
     return drv;
   }
 
-  spawnCop(pursuit, minD, maxD) {
-    const s = (pursuit && this.findSpot(minD, maxD, true, true)) || this.findSpot(minD, maxD, true) || this.findSpot(minD, maxD + 120, false);
+  spawnCop(pursuit, minD, maxD, ahead = false) {
+    const s = (ahead && this.findSpot(minD, maxD, true, true, true)) || (pursuit && this.findSpot(minD, maxD, true, true)) || this.findSpot(minD, maxD, true) || this.findSpot(minD, maxD + 120, false);
     if (!s) return null;
     const car = this.game.spawnCity('police', 0x15171b);
     car.power = 400000;
@@ -181,7 +204,7 @@ export class City {
         c.farT = dd > 200 ? (c.farT || 0) + dt : 0;
         if (c.farT > 8) {
           c.farT = 0;
-          const s = this.findSpot(100, 160, true, true);
+          const s = (this.smarts > 0.5 && this.findSpot(100, 160, true, true, true)) || this.findSpot(100, 160, true, true);
           if (s) {
             this.place(c.car, s, 10);
             c.drv.startAt(s.i, s.j, s.h, s.along, s.lane);
@@ -289,17 +312,18 @@ export class City {
   // ---------------------------------------------------------------- police
 
   police(dt, t) {
-    const p = this.game.player, H = this.heat;
+    const p = this.game.player, H = this.heat, k = this.smarts;
     const off = this.offenses(t);
     this.losT -= dt;
     const doLos = this.losT <= 0;
     if (doLos) this.losT = 0.12;
+    const see = SEE + SMART.see * k;
     for (const c of this.cops) {
       c.dist = dist(c.car, p);
       if (doLos) {
         // vis: you and the unit can see each other (so you can get out and face them).
         // A shot-up unit sees nothing; the dumb cop only notices what's close.
-        const los = c.dist < 16 || (c.dist < SEE && this.los(c.car, p));
+        const los = c.dist < 16 || (c.dist < (c.dumb ? SEE : see) && this.los(c.car, p));
         c.vis = !c.out && los && c.dist < 85;
         c.sees = !c.out && los && (!c.dumb || c.dist < 35);
       }
@@ -310,9 +334,11 @@ export class City {
       let top = 0;
       for (const c of this.cops) {
         if (c.state !== 'patrol') continue;
-        if (c.sees && H.coolT <= 0 && (off.rate > 0 || off.burst > 0)) {
-          c.sus += (off.rate * dt + off.burst) * (c.dumb ? 0.3 : NOTICE);
-          c.why = off.why || c.why;
+        const known = H.escapes > 0 && !c.dumb && c.dist < KNOWN_D;
+        if (c.sees && H.coolT <= 0 && (off.rate > 0 || off.burst > 0 || known)) {
+          c.sus += (off.rate * dt + off.burst) * (c.dumb ? 0.3 : NOTICE * (1 + SMART.notice * k));
+          if (known) c.sus += KNOWN_RATE * (1 + k) * dt;
+          c.why = off.why || (known ? 'A unit recognized your car' : c.why);
         } else c.sus = Math.max(0, c.sus - 0.1 * dt);
         if (c.sus >= 1) {
           this.startPursuit(c, c.why);
@@ -449,7 +475,7 @@ export class City {
   }
 
   pursue(dt) {
-    const H = this.heat, p = this.game.player;
+    const H = this.heat, p = this.game.player, k = this.smarts;
     H.pursuitT += dt;
     const chasers = this.cops.filter((c) => c.state === 'pursuit');
     let seen = false, near = Infinity;
@@ -467,7 +493,9 @@ export class City {
         d.chaseTarget = null;
         d.pts = [];
       }
-      d.aggro = c.dumb ? 0 : AGGRO[Math.min(H.level, AGGRO.length) - 1];
+      // Smarter (2/3 on): the PIT from the first unit, not only once backup's called.
+      d.aggro = c.dumb ? 0 : Math.max(AGGRO[Math.min(H.level, AGGRO.length) - 1], k > 0.5 ? 0.8 : 0);
+      d.lead = c.dumb ? 0 : SMART.lead * k;
       d.target = H.lastSeen;
     }
     H.units = chasers.length;
@@ -481,15 +509,16 @@ export class City {
     } else {
       H.lostT += dt;
       // Radio updates for a few seconds after they lose sight of you.
-      if (H.lostT < RADIO_T) H.lastSeen = { x: p.x, z: p.z };
+      if (H.lostT < RADIO_T + SMART.radio * k) H.lastSeen = { x: p.x, z: p.z };
     }
 
-    // The longer you run, the more units and the harder they drive.
+    // The longer you run, the more units and the harder they drive. Smarter (2/3 on),
+    // backup comes round a corner ahead of you instead of up behind.
     const want = 1 + LEVEL_AT.filter((s) => H.pursuitT > s).length;
     while (H.level < want) {
       H.level++;
       const n = BACKUP[H.level - 2];
-      for (let k = 0; k < n; k++) this.spawnCop(true, 100, 190);
+      for (let i = 0; i < n; i++) this.spawnCop(true, 100, 190, k > 0.5);
       this.game.policeEvent('level', { level: H.level });
     }
 
@@ -502,7 +531,7 @@ export class City {
       if (H.pullT > PULL_T) return this.stopped();
     } else H.pullT = 0;
 
-    if (H.seenOnce && H.lostT > LOSE_T && near > LOSE_D) this.calmDown('escaped');
+    if (H.seenOnce && H.lostT > LOSE_T + SMART.lose * k && near > LOSE_D) this.calmDown('escaped');
     // A call nobody could follow up on fizzles out.
     if (!H.seenOnce && H.pursuitT > 50) this.calmDown('escaped');
   }
