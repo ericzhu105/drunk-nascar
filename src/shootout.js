@@ -1,11 +1,11 @@
-// Shootouts. Whenever a cop can see you, you can get out of the car with a pistol (F;
-// you don't have to; moving, you stand on the brake first). Units that see you get out
-// come for you: they pull up, officers get out by their cars and draw on you. They
-// hold fire and shout commands until you threaten them (raise the gun at one of them,
-// or fire); then they fight from behind their cars: down behind the bonnet, up for a
-// burst of two or three, down again, and they duck when rounds come close. They wear
-// vests. Stand there long enough without dropping it and they close in and take you
-// down; G puts the gun down and your hands up.
+// Shootouts. Once a cop has had you in sight for a few seconds, you can get out of the
+// car with a pistol (F; you don't have to; moving, you stand on the brake first). Units
+// that see you get out come for you: they pull up, officers get out by their cars and
+// draw on you. They hold fire and shout commands until you threaten them (raise the gun
+// at one of them, or fire); then they fight from behind their cars: down behind the
+// bonnet, up for a burst of two or three, down again, and they duck when rounds come
+// close. They wear vests. Stand there long enough without dropping it and they close in
+// and take you down; G puts the gun down and your hands up.
 //
 // On foot it plays like a third-person shooter: the mouse moves a crosshair fixed in
 // the middle of the screen and the round goes where it points, give or take a spread
@@ -56,6 +56,10 @@ function keys(K, u) {
 }
 
 export const EXIT_NEAR = 22; // a police car this close (m) and you can get out
+// "Get out" (and F) come once a cop has watched you for EXIT_WAIT s, not at a glimpse,
+// and go EXIT_HOLD s after they lose you, so the prompt doesn't flicker (Eric,
+// 2026-12-04: "the f is annoying… should it have like 3 seconds before it starts appearing").
+const EXIT_WAIT = 3, EXIT_HOLD = 1.5;
 const MAG = 12, RELOAD = 1.6, FIRE_GAP = 0.12; // semi-automatic: as fast as you click
 const JUMP_V = 3.6, GRAV = 13; // a jump about half a metre high
 const FOV_HIP = 62, FOV_ADS = 38;
@@ -551,7 +555,7 @@ export class Shootout {
     }
     if (this.gun) this.gun.visible = false;
     if (this.dropped) this.dropped.removeFromParent();
-    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0 });
+    Object.assign(this, { active: false, phase: '', fired: false, threat: false, surrendered: false, downed: 0, reloadT: 0, fireT: 0, over: null, markT: 0, spawnT: 0, standT: 0, pointT: 0, cmdT: 0, warned: false, limp: false, how: '', bail: 0, seenT: 0 });
     this.me.hp = MY_HP;
     this.me.mag = MAG;
     this.me.crouch = 0;
@@ -941,11 +945,16 @@ export class Shootout {
 
   // ---------------------------------------------------------------- getting out and in
 
-  // You can get out whenever a cop can see you: a unit in sight (city.js keeps `vis`
-  // current) or an officer on foot close by. Moving, F stands on the brake first.
-  canExit() {
+  // Whether you could get out now, cops aside: in your own car, driving, no cutscene.
+  mayExit() {
     const g = this.g, p = g.player;
-    if (this.active || !p || g.cine || p.wrecked || !(g.mode === 'sim' || g.mode === 'drive') || !p.mesh.kids) return false;
+    return !this.active && !!p && !g.cine && !p.wrecked && (g.mode === 'sim' || g.mode === 'drive') && !!p.mesh.kids;
+  }
+  // Whether a cop can see you: a unit in sight (city.js keeps `vis` current), a chasing
+  // or parked one close by, or an officer on foot near. A few seconds of it and you can
+  // get out (EXIT_WAIT); moving, F stands on the brake first.
+  copSees() {
+    const g = this.g, p = g.player;
     for (const c of g.city.cops) if (!c.out && (c.vis || ((c.state === 'pursuit' || c.parked) && dist(c.car, p) < EXIT_NEAR))) return true;
     return this.cops.some((o) => o.hp > 0 && dist(o, p) < 30);
   }
@@ -953,7 +962,7 @@ export class Shootout {
   exit() {
     const g = this.g, car = g.player, K = car.mesh.kids, P = K.cast.parent;
     g.stopSwig();
-    Object.assign(this, { active: true, phase: 'out', t: 0, car, K, P });
+    Object.assign(this, { active: true, phase: 'out', t: 0, car, K, P, seenT: 0 });
     g.audio.carDoor(this.toWorld(car, DOOR.x - 0.45, DOOR.z + 0.2, { y: 0.9 }), true);
     P.scripted = true;
     P.seated = false;
@@ -1045,7 +1054,12 @@ export class Shootout {
     if (!this.active) {
       const p = g.player;
       if (this.bail && (!live || !p || p.wrecked || g.cine)) this.bail = 0;
-      const can = live && this.canExit();
+      // How long a cop has been watching: it counts up while one is and back down when
+      // none is, so a glimpse doesn't put "Get out" up and a moment out of sight doesn't
+      // take it down. A cutscene holds the count; getting out starts it again.
+      const ok = live && this.mayExit();
+      if (ok) this.seenT = this.copSees() ? Math.min(EXIT_WAIT + EXIT_HOLD, this.seenT + dt) : Math.max(0, this.seenT - dt);
+      const can = ok && this.seenT >= EXIT_WAIT;
       if (this.bail) {
         // F while moving: game.js stands on the brake; out as soon as it's slow enough.
         this.bail += dt;
