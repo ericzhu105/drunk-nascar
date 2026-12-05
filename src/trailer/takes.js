@@ -103,16 +103,61 @@ export const TAKES = {
       g.startSim();
       T.recStart();
       const fx = o.fx ?? 0.75;
-      T.camera(() => (this.go === null ? {} : { fx, dark: o.dark ?? 0.8, after: false }));
+      // The opening scene stays sharp (the vodka has to read); the drive gets the drunk filter.
+      const intro = { fx: o.introFx ?? 0.2, after: false };
+      const drive = { fx, dark: o.dark ?? 0.8, after: false };
+      // cops: false: no police, so the run is just the drive to school.
+      if (o.cops === false) noCops();
+      // school: pull up at the school and stop (the game ends the run there); the end
+      // screen stays hidden.
+      T.flag('tl-noend', !!o.school);
+      this.stopT = null;
+      // cam2: another camera on the same run from `at` seconds into the drive. The game's
+      // own camera stays in first person, so the run is the same frame for frame.
+      const c2 = o.cam2;
+      const spec = c2 && {
+        fixed: () => fixed(T, c2.pos, c2.fov || 35, { aim: c2.aim || [0, 0.8, 0], pan: c2.pan || 6, fx: c2.fx ?? 0.2 }),
+        car: () => attached(T, c2.pos, c2.aim, c2.fov || 40, { lag: c2.lag, shake: c2.shake, fx: c2.fx ?? 0.25 }),
+        kids: () => kidsCam(T),
+      }[c2.kind];
+      T.camera((t, dt) => {
+        if (this.go === null) return intro;
+        if (spec && t - this.go >= (c2.at || 0)) {
+          T.hud(!!c2.hud);
+          return (this.c2 ||= spec())(t, dt);
+        }
+        return drive;
+      });
     },
     pre(dt, t) {
       if (this.go === null && g.mode === 'sim') {
         this.go = t;
         g.rig.set(this.o.cams === 'tp' ? 'chase' : 'cockpit', g.player);
         this.T.setAuto({ cruise: this.o.cruise ?? 17, target: SCHOOL_AT, pursuit: this.o.fast !== false });
+        if (this.o.cops === false) noCops();
       }
+      if (this.o.school && this.go !== null) this.dropOff(t);
+    },
+    // Down the avenue toward the school, then brake to a stop at its kerb.
+    dropOff(t) {
+      const A = T_auto(), p = g.player, o = this.o;
+      if (this.stopT === null && g.mode !== 'sim') this.stopT = t;
+      if (!A || !A.on || this.stopT !== null) return;
+      const s = o.stop || { x: 150.9, z: 119 };
+      const onAve = Math.abs(p.x - 153) < 9 && p.z < s.z + 4 && Math.abs(Math.sin(p.yaw)) < 0.5 && Math.cos(p.yaw) > 0;
+      const left = s.z - p.z;
+      if (!onAve || left > (o.brakeAt ?? 90)) return;
+      const vT = Math.sqrt(2 * (o.decel ?? 4.5) * Math.max(0, left));
+      const u = p.u || p.speed || 0;
+      A.override = {
+        steer: aimAt(p, s.x, p.z + 14),
+        throttle: u < vT - 1.5 ? 0.45 : 0,
+        brake: left < 1 ? 1 : u > vT + 0.5 ? Math.min(1, (u - vT) * 0.35) : 0,
+        handbrake: 0,
+      };
     },
     done(t) {
+      if (this.stopT !== null) return t - this.stopT > (this.o.tail ?? 2.5);
       return this.go !== null && t - this.go > (this.o.len ?? 32);
     },
   },
@@ -261,6 +306,53 @@ export const TAKES = {
       return this.hitT !== null && t - this.hitT > (this.o.tail ?? 3.4);
     },
   },
+
+  // The arrival: up the avenue to Maple Street Preschool, over the SCHOOL marking, past the
+  // school-zone sign, and a hard stop in the yellow drop-off lane (the game ends the run
+  // there; its end screen stays hidden). The same run from any camera, frame for frame:
+  // cams 'fp' / 'tp' (the game's own view and HUD), 'kids', or 'still' (o.pos looking at
+  // o.at, world points; o.pos2 dollies there).
+  arrive: {
+    async setup(T, o) {
+      this.o = o;
+      const cams = o.cams || 'fp';
+      stage(T, { x: o.x0 ?? 161.25, z: o.z0 ?? 212, yaw: Math.PI, speed: o.speed ?? 16, bac: o.bac ?? 0.12, shots: o.shots ?? 9, traffic: o.traffic ?? 8 });
+      noCops();
+      g.talk.cool = o.talkAt ?? 0.8; // then Mia: "There's my school!" (every camera)
+      g.talk.next.near = 1;
+      g.talk.once.add('drunk');
+      T.flag('tl-noend', true);
+      T.setAuto({ cruise: o.cruise ?? 17, target: SCHOOL_AT, pursuit: true });
+      this.stopT = null;
+      const gameCam = cams === 'fp' || cams === 'tp';
+      if (gameCam) gameView(T, cams, o);
+      const make = { still: () => still(T, o.pos, o.at, o.fov || 35, o), kids: () => kidsCam(T) }[cams];
+      T.recStart();
+      T.camera((t, dt) => {
+        if (gameCam) return { fx: o.fx ?? 0.6, dark: o.dark ?? 0.7, after: false, marker: false };
+        return { ...(this.cv ||= make())(t, dt), marker: false };
+      });
+    },
+    pre(dt, t) {
+      const A = T_auto(), p = g.player, o = this.o;
+      if (this.stopT === null && g.mode !== 'sim') this.stopT = t;
+      if (!A || !A.on || this.stopT !== null) return;
+      // Hold the kerb lane at speed, then brake hard for a stop by the doors.
+      const sx = o.sx ?? 161.25, sz = o.sz ?? 121;
+      const left = p.z - sz, u = p.u || 0;
+      const vT = Math.min(o.cruise ?? 17, Math.sqrt(2 * (o.decel ?? 6.5) * Math.max(0, left - 0.5)));
+      A.override = {
+        steer: aimAt(p, sx, p.z - 16),
+        throttle: Math.max(0, Math.min(1, (vT - u) * 0.5)),
+        brake: left < 0.6 ? 1 : Math.max(0, Math.min(1, (u - vT) * 0.45)),
+        handbrake: 0,
+      };
+    },
+    done(t) {
+      if (this.stopT !== null) return t - this.stopT > (this.o.tail ?? 2);
+      return t > (this.o.len ?? 16);
+    },
+  },
 };
 // The game's own camera and HUD, as a player sees it: 'fp' first person, 'tp' the chase cam.
 function gameView(T, cams, o = {}) {
@@ -292,6 +384,22 @@ function standoffWide(T, self) {
     const P = P0.clone().lerp(A0, 0.14 * T.smooth((t - t0) / 3.6));
     T.look(P, A0, 36);
     return { cockpit: false, drink: false, fx: 0.2, after: false };
+  };
+}
+// No police on this run: clear the patrols and send no new ones (the game raises
+// nCops every step, so it's pinned at 0).
+function noCops() {
+  const C = g.city;
+  for (const c of C.cops.slice()) C.remove(C.cops, c);
+  Object.defineProperty(C, 'nCops', { get: () => 0, set() {}, configurable: true });
+}
+// Fixed in the world, looking at a fixed point; `o.pos2` dollies there over `o.dolly` s.
+function still(T, pos, at, fov, o = {}) {
+  const P0 = T.V(...pos), P1 = o.pos2 ? T.V(...o.pos2) : null, A = T.V(...at);
+  return (t) => {
+    const P = P1 ? P0.clone().lerp(P1, T.smooth(Math.min(1, t / (o.dolly || 8)))) : P0;
+    T.look(P, A, fov, 0);
+    return { cockpit: false, drink: false, fx: o.fx ?? 0.15, after: false };
   };
 }
 // Wheel position that steers a car at a world point (pure pursuit, as the city drivers do).

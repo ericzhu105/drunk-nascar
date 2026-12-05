@@ -32,12 +32,14 @@ css.textContent = `
   body.tl-nohud #hud { display: none !important; }
   body.tl-notalk #talk { display: none !important; }
   body.tl-nocine #cine { display: none !important; }
+  body.tl-nofact #fact-card { display: none !important; }
+  body.tl-noend #end { display: none !important; }
   body.tl-cineclear #cine .bar { background: linear-gradient(to top, rgba(0,0,0,0.72), rgba(0,0,0,0)) !important; }
   body.tl-cineclear #cine .bar.top { background: transparent !important; }
   #tl-acc { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; }
 `;
 document.head.appendChild(css);
-document.body.classList.add('tl-nolb', 'tl-nokeys', 'tl-noact');
+document.body.classList.add('tl-nolb', 'tl-nokeys', 'tl-noact', 'tl-nofact');
 const glc = renderer.domElement;
 const acc = document.createElement('canvas');
 acc.id = 'tl-acc';
@@ -203,7 +205,7 @@ function sub(render) {
   if (tk && tk.post) tk.post(STEP, TL.t);
   TL.t += STEP;
   if (!render) return;
-  let saved = null, view = null, drink = null, fx = null;
+  let saved = null, view = null, drink = null, fx = null, marker = null;
   if (camOver) {
     saved = { p: cam.position.clone(), q: cam.quaternion.clone(), fov: cam.fov };
     const r = camOver(TL.t, STEP) || {};
@@ -212,6 +214,10 @@ function sub(render) {
       view = { c: m.cockpit.visible, e: m.exterior.visible, f: m.kids ? m.kids.front.visible : null };
       setCockpitView(m, r.cockpit);
       if (r.front !== undefined && m.kids) m.kids.front.visible = r.front;
+    }
+    if (r.marker === false && g.marker && g.marker.visible) {
+      marker = true;
+      g.marker.visible = false;
     }
     if (r.drink === false && g.drinkPass.enabled) {
       drink = true;
@@ -235,6 +241,7 @@ function sub(render) {
   g.beforeRender(renderer);
   window.__tick(0, STEP);
   if (drink) g.drinkPass.enabled = true;
+  if (marker) g.marker.visible = true;
   if (fx) {
     const u = g.drunkPass.uniforms;
     if (!fx.keep) for (const k of FXU) u[k].value = fx[k];
