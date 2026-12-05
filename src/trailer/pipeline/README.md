@@ -44,6 +44,11 @@ on the stop, then the title. No fact card, no end screen, no police.
    and the score in `edit3.py`; nothing is downloaded and there are no voices. `STEMS=1`
    prints the levels second by second; `AUDIO_ONLY=1` stops before the encode.
    `verify.py OUT.mp4` then checks the streams, runs of frozen frames, cuts and loudness.
+6. The film score (v4, the same cut): `edit4.py OUT.mp4` scores it with a felt piano and strings in
+   A minor, a heartbeat that quickens through the drive, a low note on every bottle with the piano
+   further out of tune each time, silence and a ringing ear at the head-on, strings climbing over a
+   cello ostinato and toms into the school, and a stop with the car. `REMUX=<an earlier render of
+   this cut>` keeps that render's picture and replaces only the sound (about a minute).
 
 ## v2 and v1
 
