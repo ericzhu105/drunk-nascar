@@ -15,13 +15,19 @@ import { RaceDriver } from './ai.js';
 import { Drunk, Impairment, visuals } from './drunk.js';
 import { onRoad } from './worldQuery.js';
 import { fmt, mmss } from './hud.js';
-import { City, SPEED_LIMIT } from './city.js';
+import { City, SPEED_LIMIT, SMART_AT } from './city.js';
 import { Intro } from './intro.js';
 import { CrashFx, dent } from './crashFx.js';
 import { Shootout } from './shootout.js';
 import { FirstDay } from './firstDay.js';
 
 const STEP = 1 / 240;
+// What the screen says each time the police get smarter (city.js SMART_AT: 0:40, 1:20, 2:00).
+const SMART_LINES = [
+  ['THEY HAVE YOUR PLATE', 'Units spot you sooner and stay on you longer.'],
+  ['THEY HEAD YOU OFF', 'Units cut in ahead of you and go for the PIT.'],
+  ['EVERY UNIT KNOWS YOU', 'Sharper eyes, better shots, no letting go.'],
+];
 const TMP = { up: new THREE.Vector3(0, 1, 0), n: new THREE.Vector3(), q1: new THREE.Quaternion(), q2: new THREE.Quaternion(), v: new THREE.Vector3() };
 const CINE = { eye: new THREE.Vector3(), over: new THREE.Vector3(), rest: new THREE.Vector3(), look: new THREE.Vector3(), p: new THREE.Vector3(), fwd: new THREE.Quaternion(), q: new THREE.Quaternion(), qr: new THREE.Quaternion(), m: new THREE.Matrix4(), e: new THREE.Euler(0, 0, 0, 'YXZ'), flip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI) };
 const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -319,6 +325,7 @@ export class Game {
     this.mode = 'intro';
     this.driveFrom = 'sim';
     this.simT = 0;
+    this.smartStage = 0;
     this.simDist = 0;
     this.drinkGap = SWIG_GAP;
     this.nextDrink = SWIG_GAP;
@@ -377,6 +384,15 @@ export class Game {
     if (this.drunk.bac >= 0.3) this.passOut();
     // More patrols the longer you stay out: 3 to start, one more every 45 s, up to 6.
     this.city.nCops = Math.min(6, 3 + Math.floor(this.simT / 45));
+    // And smarter: a step at each SMART_AT, said on screen.
+    const st = SMART_AT.filter((s) => this.simT >= s).length;
+    if (st > this.smartStage) {
+      this.smartStage = st;
+      this.city.smarts = st / SMART_AT.length;
+      const [title, sub] = SMART_LINES[st - 1];
+      this.hud.message(title, sub, 3.4, 'police');
+      this.audio.beep(760, 0.1);
+    }
     // Trace and points: a sample every RUN.SAMPLE seconds, scored as the server will.
     while (this.simT >= this.nextSample) {
       this.addSample(p.x, p.z, (this.traceN - 0.5) * RUN.SAMPLE);

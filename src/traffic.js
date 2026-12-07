@@ -21,6 +21,7 @@ export class CityDriver {
     this.mode = 'route'; // route: follow lanes. chase: drive straight at the target.
     this.pursuit = false; // lights on: ignore signals, drive fast
     this.aggro = 0; // 0..1, how hard a pursuing cop closes in
+    this.lead = 0; // s added to how far ahead of the target a chase aims (smarter police)
     this.target = null; // {x, z} the route steers toward (police)
     this.chaseTarget = null; // car to chase directly
     this.stuckT = 0;
@@ -444,11 +445,13 @@ export class CityDriver {
     this.waitT = 0;
   }
 
-  // Police: drive straight at the target car, matching speed when close.
+  // Police: drive straight at the target car, matching speed when close. Aimed ahead of
+  // it by up to 1.2 s (more for smarter police, from further off): they cut across to
+  // where you're going.
   chase(dt, cars) {
     const car = this.car, tg = this.chaseTarget;
     const dist = Math.hypot(tg.x - car.x, tg.z - car.z);
-    const lead = Math.min(1.2, dist / 25);
+    const lead = Math.min(1.2 + this.lead, dist / 25);
     let tx = tg.x + tg.vx * lead, tz = tg.z + tg.vz * lead;
     let vT;
     if (dist > 22) vT = Math.min(50, tg.speed + 9 + dist * 0.15);
